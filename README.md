@@ -1,10 +1,10 @@
-﻿# AskRepo
+# AskRepo
 
 AskRepo turns a GitHub repository into **searchable units of code with source locations**. The goal is to answer questions about a codebase and give readers a file and line range they can check for themselves.
 
-**Current status — ingestion works locally.** The command-line script clones a repository, filters files, and splits text into overlapping chunks. It prints a report and one sample chunk. Search, persistent storage, answer generation, and the web API are planned.
+**Current status: ingestion, embedding and storage.** The CLI clones a repository, filters files and prints a sample chunk. The storage module separately embeds chunks and writes them to PostgreSQL. Search, answer generation and the API are planned.
 
-For example, a developer might ask *“Where does AskRepo reject binary files?”* A future answer could say *“The file filter checks the first 1,024 bytes for a null byte and skips the file if it finds one (`ingest.py:55-57`).”* The [source check](ingest.py#L55-L57) exists today. The rest of the pipeline will find that evidence and compose the answer.
+For example, a developer might ask *“Where does AskRepo reject binary files?”* A future answer could say *“The file filter checks the first 1,024 bytes for a null byte and skips the file if it finds one (`ingestion/ingest.py:55-57`).”* The [source check](ingestion/ingest.py#L55-L57) exists today. The rest of the pipeline will find that evidence and compose the answer.
 
 ## Quick start
 
@@ -27,7 +27,7 @@ Activate the environment in your shell.
 ```sh
 python -m pip install "pydantic>=2,<3" pytest
 python -m pytest tests -q
-python ingest.py
+python -m ingestion.ingest
 ```
 
 At the prompt, paste a public repository URL. For a small first run, try the project itself.
@@ -63,7 +63,7 @@ flowchart TD
     Skip --> Report
 ```
 
-All four functions live in [ingest.py](ingest.py). The pipeline uses plain Python so each stage can be inspected and tested independently.
+All four functions live in [ingest.py](ingestion/ingest.py). The pipeline uses plain Python so each stage can be inspected and tested independently.
 
 ### 1. Clone and walk
 
@@ -105,7 +105,7 @@ The last window stops at the end of the file. Whitespace-only windows are skippe
 
 ### 4. Represent a chunk
 
-The chunker currently returns dictionaries. [models.py](models.py) defines the Pydantic models used by the tests to validate them. Here is an illustrative chunk from a two-line file.
+The chunker currently returns dictionaries. [models/chunk.py](models/chunk.py) defines the Pydantic models used by the tests to validate them. Here is an illustrative chunk from a two-line file.
 
 ```json
 {
@@ -118,9 +118,24 @@ The chunker currently returns dictionaries. [models.py](models.py) defines the P
 
 Both endpoints are **1-based and inclusive**, so this chunk maps to `src/app.py:1-2`. `Chunk` requires a positive start line and an end line at or after it. `RetrievedChunk` extends that model with a floating-point `distance` for search results.
 
+## Embedding and storage
+
+Install the storage dependencies in the active environment.
+
+```sh
+python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy
+```
+
+Set `POSTGRES_PASSWORD` for Compose and export `DATABASE_URL` in the shell running Python. See [.env.example](.env.example) for the format. Python reads the process environment directly. Use matching credentials and URL-encode special characters in the connection URL. An existing database retains its original password.
+
+Compose expects an external Docker volume named `pgdata`. For a fresh setup, create it with `docker volume create pgdata` and run `docker compose up -d db`. PostgreSQL runs [storage/schema.sql](storage/schema.sql) on first initialization of an empty volume.
+
+- `from embeddings.encoder import embed` loads MiniLM on first module import. The model may download on first use. Pass a list of strings to encode in batches of 64.
+- `from storage.store import store_chunks` exposes `store_chunks(repo_url, chunks)`. Pass the dictionaries from the chunker. This **replaces all stored chunks for that URL** in a transaction, including when the input list is empty. The return value is the input chunk count.
+
 ## Planned question-answering architecture
 
-AskRepo will use retrieval-augmented generation (RAG). Ingestion will prepare the source evidence once. Each question will retrieve relevant excerpts from the selected repository and pass them to a language model with their citation labels.
+AskRepo will use retrieval-augmented generation (RAG). Ingestion prepares the source evidence. Each question will retrieve relevant excerpts from the selected repository and pass them to a language model with their citation labels.
 
 ```mermaid
 flowchart LR
@@ -146,7 +161,7 @@ flowchart LR
 
 ### Storage and retrieval
 
-- **Storage.** A `repos` row identifies the repository. Its `chunks` rows hold the relative path, line range, text, and a 384-dimensional embedding. Re-indexing will replace the old chunks for that repository to avoid duplicates.
+- **Storage.** A `repos` row identifies the repository. Its `chunks` rows hold the relative path, line range, text, and a 384-dimensional embedding. Re-indexing replaces the old chunks for that repository to avoid duplicates.
 - **Semantic search.** Sentence Transformers will encode chunks and questions with the same `all-MiniLM-L6-v2` model. PostgreSQL with pgvector will rank candidates by cosine distance (`<=>`). Smaller distances indicate closer matches.
 - **Keyword search.** PostgreSQL full-text search will provide a second candidate list for terms such as function names. Reciprocal rank fusion will combine the two lists using rank positions, avoiding a direct comparison of unlike scores.
 - **Reranking and answers.** A cross-encoder will score each shortlisted excerpt against the question. The answer generator will receive the best excerpts and their source labels. When the evidence is insufficient, it should say the answer was not found in the repository.
@@ -172,28 +187,38 @@ The first retrieval milestone is a repository-scoped vector search. A golden set
 
 ```text
 AskRepo/
-├── ingest.py                     CLI and ingestion functions
-├── models.py                     Chunk and RetrievedChunk schemas
-├── examples/
-│   └── file_handling.py          Standalone file-handling exercise
-├── tests/
-│   ├── test_clone.py             Git subprocess behavior
-│   ├── test_file_processing.py   File filters and directory traversal
-│   ├── test_chunking.py          Window boundaries and text fidelity
-│   └── test_ingest.py            Cross-file behavior and schema validation
-├── .env.example                  Placeholder for future database configuration
-└── README.md
+|-- ingestion/ingest.py           CLI, repository processing and chunking
+|-- embeddings/encoder.py         Shared MiniLM encoder
+|-- storage/
+|   |-- store.py                  Transactional replacement of repository chunks
+|   +-- schema.sql                PostgreSQL tables and pgvector extension
+|-- models/chunk.py               Chunk and RetrievedChunk schemas
+|-- examples/file_handling.py     Standalone file-handling exercise
+|-- tests/
+|   |-- ingestion/                File selection, cloning and chunking
+|   |-- embeddings/               Offline encoder checks
+|   +-- storage/                  Storage tests and Docker integration tests
+|-- docker-compose.yml            Local PostgreSQL service
+|-- .env.example                  Configuration placeholders
++-- README.md
 ```
 
 ## Running focused tests
 
-The tests create temporary files and mock Git cloning. They run offline after dependencies are installed.
+The tests create temporary files and mock Git cloning. The default suite mocks the embedding model and skips Docker tests.
 
 ```sh
 python -m pytest tests -v
-python -m pytest tests/test_file_processing.py -v
-python -m pytest tests/test_chunking.py -v
+python -m pytest tests/ingestion/test_file_processing.py -v
+python -m pytest tests/ingestion/test_chunking.py -v
 python -m pytest tests -k "overlap" -v
+```
+
+For integration tests, install `numpy`, `pgvector` and `psycopg[binary]`, then start Docker. The tests use a disposable pgvector container with isolated storage and a random loopback port. The first run may pull the image.
+
+```powershell
+$env:ASKREPO_TEST_POSTGRES = "1"
+python -m pytest tests -q
 ```
 
 ## Known CLI limitations
