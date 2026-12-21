@@ -1,7 +1,8 @@
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
-from unittest import TestCase
+
+import pytest
 
 from ingest import clone_url
 
@@ -33,5 +34,6 @@ def test_existing_checkout_is_reused(tmp_path: Path):
 def test_clone_propagates_git_failure(tmp_path: Path):
     error = subprocess.CalledProcessError(128, ["git", "clone"])
     with patch("ingest.subprocess.run", side_effect=error):
-        with TestCase().assertRaises(subprocess.CalledProcessError):
+        with pytest.raises(subprocess.CalledProcessError) as caught:
             clone_url(URL, str(tmp_path / "missing"))
+    assert caught.value is error
