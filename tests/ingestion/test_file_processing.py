@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from ingest import should_index, walk_repo
+from ingestion.ingest import should_index, walk_repo
 
 
 def test_lockfiles_are_rejected_before_content_checks(tmp_path: Path):

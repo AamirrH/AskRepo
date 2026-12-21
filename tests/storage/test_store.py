@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ingest import chunk_files
+from ingestion.ingest import chunk_files
 from models import Chunk
 
 
