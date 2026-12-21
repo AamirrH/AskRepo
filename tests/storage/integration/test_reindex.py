@@ -7,16 +7,16 @@ CHUNK = {"file_path": "src/a.py", "start_line": 1, "end_line": 1, "text": "one\n
 
 
 @pytest.fixture
-def writer(store, database, db):
+def writer(store, encoder, database, db, monkeypatch):
     import numpy as np
     import psycopg
     from pgvector.psycopg import register_vector
 
     # Bind only to the container created for this test session.
-    store.DSN = psycopg.conninfo.make_conninfo(**database)
+    monkeypatch.setenv("DATABASE_URL", psycopg.conninfo.make_conninfo(**database))
     store.psycopg = psycopg
     store.register_vector = register_vector
-    store.model.encode.side_effect = lambda texts, **kwargs: np.ones(
+    encoder.model.encode.side_effect = lambda texts, **kwargs: np.ones(
         (len(texts), 384), dtype=np.float32
     )
     return store
@@ -57,27 +57,27 @@ def test_empty_reindex_clears_only_target(writer, db, seeded):
     assert files(db, OTHER) == [("old.py",)]
 
 
-def test_encoder_failure_rolls_back_deletion(writer, db, seeded):
-    writer.model.encode.side_effect = RuntimeError("offline")
+def test_encoder_failure_rolls_back_deletion(writer, encoder, db, seeded):
+    encoder.model.encode.side_effect = RuntimeError("offline")
     with pytest.raises(RuntimeError, match="offline"):
         writer.store_chunks(URL, [CHUNK])
     assert files(db, URL) == [("old.py",)]
     assert files(db, OTHER) == [("old.py",)]
 
 
-def test_failed_first_index_leaves_no_repo(writer, db):
-    writer.model.encode.side_effect = RuntimeError("offline")
+def test_failed_first_index_leaves_no_repo(writer, encoder, db):
+    encoder.model.encode.side_effect = RuntimeError("offline")
     with pytest.raises(RuntimeError, match="offline"):
         writer.store_chunks(URL, [CHUNK])
     assert db.execute("SELECT count(*) FROM repos").fetchone() == (0,)
 
 
-def test_invalid_second_vector_rolls_back_entire_batch(writer, db, seeded):
+def test_invalid_second_vector_rolls_back_entire_batch(writer, encoder, db, seeded):
     import numpy as np
     from psycopg import DataError
 
-    writer.model.encode.side_effect = None
-    writer.model.encode.return_value = [
+    encoder.model.encode.side_effect = None
+    encoder.model.encode.return_value = [
         np.ones(width, dtype=np.float32) for width in (384, 383)
     ]
     with pytest.raises(DataError, match="dimensions"):
