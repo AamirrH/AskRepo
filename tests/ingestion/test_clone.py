@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ingest import clone_url
+from ingestion.ingest import clone_url
 
 
 URL = "https://github.com/example/sample.git"
@@ -12,7 +12,7 @@ URL = "https://github.com/example/sample.git"
 
 def test_clone_uses_shallow_checkout(tmp_path: Path):
     destination = tmp_path / "repo with spaces"
-    with patch("ingest.subprocess.run") as run:
+    with patch("ingestion.ingest.subprocess.run") as run:
         result = clone_url(URL, str(destination))
 
     assert result == destination
@@ -24,7 +24,7 @@ def test_clone_uses_shallow_checkout(tmp_path: Path):
 def test_existing_checkout_is_reused(tmp_path: Path):
     existing = tmp_path / "local.py"
     existing.write_bytes(b"local edits")
-    with patch("ingest.subprocess.run") as run:
+    with patch("ingestion.ingest.subprocess.run") as run:
         assert clone_url(URL, str(tmp_path)) == tmp_path
 
     run.assert_not_called()
@@ -33,7 +33,7 @@ def test_existing_checkout_is_reused(tmp_path: Path):
 
 def test_clone_propagates_git_failure(tmp_path: Path):
     error = subprocess.CalledProcessError(128, ["git", "clone"])
-    with patch("ingest.subprocess.run", side_effect=error):
+    with patch("ingestion.ingest.subprocess.run", side_effect=error):
         with pytest.raises(subprocess.CalledProcessError) as caught:
             clone_url(URL, str(tmp_path / "missing"))
     assert caught.value is error

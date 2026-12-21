@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from ingest import chunk_files
+from ingestion.ingest import chunk_files
 from models import Chunk
 
 
