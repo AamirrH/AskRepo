@@ -9,10 +9,10 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./storage/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - pgdata:/var/lib/postgresql/data         # data survives restarts
+      - ./storage/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro   # runs once, on first start with an empty volume
 
 volumes:
   pgdata:
-    external: true
+    external: true      # use the existing volume, don't create a prefixed one
     name: pgdata
