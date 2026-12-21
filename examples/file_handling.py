@@ -1,5 +1,5 @@
 from pathlib import Path
- 
+
 current_dir = Path.cwd()
 
 example_path = Path(__file__).resolve()
@@ -19,5 +19,3 @@ print("""..........FILE READING EXAMPLES...............""")
 with open(example_path, "r", encoding="utf-8", errors="replace") as f:
     lines = f.readlines()   # list of lines, each still ending with "\n"
 print(lines)
-
-
