@@ -1,0 +1,40 @@
+AGENTS.md
+repos/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.*
+api_key*
+
+# Python and test output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage*
+htmlcov/
+
+# Local data and model caches
+.cache/
+datasets/
+weights/
+*.safetensors
+*.pt
+*.mp4
+tmp/
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
