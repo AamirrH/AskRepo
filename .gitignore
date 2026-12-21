@@ -10,6 +10,10 @@ repos/
 credentials.*
 api_key*
 
+# Legacy local files with inline database credentials
+/store.py
+/docker-compose.yml
+
 # Python and test output
 .venv/
 venv/
