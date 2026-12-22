@@ -5,6 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
+pytest_plugins = ["tests.postgres"]
+
 
 @pytest.fixture
 def encoder(monkeypatch):

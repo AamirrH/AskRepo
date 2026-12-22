@@ -8,7 +8,7 @@ import time
 import pytest
 
 
-SCHEMA = (Path(__file__).resolve().parents[3] / "storage" / "schema.sql").read_text(encoding="utf-8")
+SCHEMA = (Path(__file__).resolve().parents[1] / "storage" / "schema.sql").read_text(encoding="utf-8")
 
 
 @pytest.fixture
