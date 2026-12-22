@@ -25,7 +25,7 @@ Activate the environment in your shell.
 | macOS or Linux | `source .venv/bin/activate` |
 
 ```sh
-python -m pip install "pydantic>=2,<3" pytest
+python -m pip install "pydantic>=2,<3" pytest "python-dotenv>=1,<2"
 python -m pytest tests -q
 python -m ingestion.ingest
 ```
@@ -123,7 +123,7 @@ Both endpoints are **1-based and inclusive**, so this chunk maps to `src/app.py:
 Install the storage dependencies in the active environment.
 
 ```sh
-python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy
+python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy "python-dotenv>=1,<2"
 ```
 
 Set `POSTGRES_PASSWORD` for Compose and export `DATABASE_URL` in the shell running Python. See [.env.example](.env.example) for the format. Python reads the process environment directly. Use matching credentials and URL-encode special characters in the connection URL. An existing database retains its original password.

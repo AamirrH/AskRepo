@@ -5,7 +5,18 @@ from unittest.mock import Mock
 
 import pytest
 
+from core import config
+
 pytest_plugins = ["tests.postgres"]
+
+
+@pytest.fixture(autouse=True)
+def isolated_settings(monkeypatch, tmp_path_factory):
+    # Never load developer credentials, even when a test removes a variable.
+    monkeypatch.setattr(config, "ENV_FILE", tmp_path_factory.getbasetemp() / "unused.env")
+    config._file_settings.cache_clear()
+    yield
+    config._file_settings.cache_clear()
 
 
 @pytest.fixture
