@@ -6,6 +6,7 @@ import os
 from functools import cache
 
 from generation.prompt import SYSTEM, format_context
+from generation.response import checked_answer
 
 
 DEFAULT_MODEL = "openai/gpt-4.1-nano"
@@ -60,10 +61,10 @@ def answer(repo_url: str, question: str, k: int = 5) -> dict:
         ],
     )
 
-    return {"answer": resp.choices[0].message.content, "sources": chunks}
     # resp.choices is a list of possible replies; we asked for one, so [0].
     # .message.content is the reply text.
     # "sources" returns the chunk objects so we can check citations against them.
+    return {"answer": checked_answer(resp, chunks), "sources": chunks}
 
 
 if __name__ == "__main__":

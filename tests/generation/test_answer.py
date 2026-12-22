@@ -7,6 +7,7 @@ import pytest
 
 from generation.answer import answer
 from generation.prompt import SYSTEM
+from generation.response import InvalidAnswerError
 from models import RetrievedChunk
 
 
@@ -82,12 +83,20 @@ def test_model_selection(retrieve, sdk, monkeypatch, model):
 def test_client_reuse_does_not_share_conversation_state(retrieve, sdk):
     answer(URL, "first question")
     retrieve.return_value = retrieve.return_value[1:]
+    sdk.reply("It imports os [lib.py:1-1].")
     answer(URL + "-fork", "second question", k=1)
     sdk.client.assert_called_once()
     assert sdk.create.call_count == 2
     messages = sdk.create.call_args.kwargs["messages"]
     assert len(messages) == 2
     assert messages[1]["content"] == "Context:\n\n[lib.py:1-1]\nimport os\n\nQuestion: second question"
+
+
+def test_previous_repository_citation_cannot_be_reused(retrieve, sdk):
+    answer(URL, "first question")
+    retrieve.return_value = retrieve.return_value[1:]
+    with pytest.raises(InvalidAnswerError, match="unknown source"):
+        answer(URL + "-fork", "second question", k=1)
 
 
 def test_abstention_keeps_retrieved_evidence(retrieve, sdk):
