@@ -1,18 +1,46 @@
-# AskRepo
+# Verbatim
 
-AskRepo turns a GitHub repository into **searchable units of code with source locations**. The goal is to answer questions about a codebase and give readers a file and line range they can check for themselves.
+**Ask questions about a GitHub repository and check the answer against the source.** Verbatim retrieves relevant code, sends the excerpts to a language model through OpenRouter, and checks the citation labels in the reply.
 
-**AskRepo can answer questions about an indexed repository.** The CLI clones a repository, filters files and prints a sample chunk. The storage module separately embeds chunks and writes them to PostgreSQL. Vector search returns ranked citations for one stored repository. The answer CLI uses OpenRouter. The HTTP API is planned.
+> **Question**  Where does Verbatim detect binary files disguised as text?
+>
+> **Example answer**  The file filter checks the first 1,024 bytes for a null byte. If it finds one, it skips the file as binary content. [`[ingestion/ingest.py:41-90]`](ingestion/ingest.py#L41-L90)
 
-For example, a developer might ask *“Where does AskRepo reject binary files?”* An example answer is *“The file filter checks the first 1,024 bytes for a null byte and skips the file if it finds one (`ingestion/ingest.py:55-57`).”* The [source check](ingestion/ingest.py#L55-L57) exists today.
+The citation covers the retrieved chunk. The [specific check](ingestion/ingest.py#L55-L57) is on lines 55 through 57. Line numbers are 1-based and inclusive.
+
+## What works today
+
+Verbatim runs locally through Python modules and command-line tools. The ingestion CLI previews files and chunks. A separate Python call persists the index. Once indexed, a repository supports local semantic search and cited answers through OpenRouter.
+
+```mermaid
+flowchart TD
+    URL["GitHub repository"] --> Ingest["Clone, filter and chunk"]
+    Ingest --> Preview["CLI preview"]
+    Ingest --> Store["store_chunks"]
+    Store --> Embed["MiniLM chunk embeddings"]
+    Embed --> DB[("PostgreSQL 17 + pgvector")]
+    Q["Question"] --> Encode["MiniLM query embedding"]
+    Encode --> Search["Cosine search scoped to repository URL"]
+    DB --> Search
+    Search --> Hits{"Any matches?"}
+    Hits -->|No| Empty["Return empty sources without an LLM call"]
+    Hits -->|Yes| Results["Ranked chunks with line ranges"]
+    Results --> Local["Local search results"]
+    Results --> Prompt["Question and labeled excerpts"]
+    Prompt --> Router["OpenRouter"]
+    Router --> Check["Check reply and citation labels"]
+    Check --> Answer["Cited answer, abstention or validation error"]
+```
+
+[Quick start](#quick-start) | [Build an index](#build-an-index) | [Search](#search-an-indexed-repository) | [Ask a question](#answer-a-question-with-openrouter) | [Tests](#running-focused-tests) | [Roadmap](#roadmap)
 
 ## Quick start
 
 You need **Python 3.11+** and **Git** on your PATH. The ingestion CLI uses the Python standard library. The tests also use Pydantic v2 and pytest. The default offline tests and ingestion CLI need no database, model download, or API key.
 
 ```sh
-git clone https://github.com/AamirrH/AskRepo.git
-cd AskRepo
+git clone https://github.com/AamirrH/Verbatim.git
+cd Verbatim
 python -m venv .venv
 ```
 
@@ -33,10 +61,10 @@ python -m ingestion.ingest
 At the prompt, paste a public repository URL. For a small first run, try the project itself.
 
 ```text
-Enter repository URL : https://github.com/AamirrH/AskRepo
+Enter repository URL : https://github.com/AamirrH/Verbatim
 ```
 
-The script clones into `repos/AskRepo/` relative to the working directory. Read the report in three parts.
+Run commands from the project root. The script clones into `repos/Verbatim/` relative to the working directory. Read the report in three parts.
 
 - **INDEXED** lists files that passed the filter. Here, indexing means selecting files for chunking. No database rows are written.
 - **SKIPPED** lists rejected files with reasons. Files under pruned directories never appear in either list.
@@ -44,7 +72,7 @@ The script clones into `repos/AskRepo/` relative to the working directory. Read 
 
 > Use a trusted repository without sensitive files. The current filter does not exclude every kind of credential file, and sample text is printed to the terminal. The checkout stays on disk under the Git-ignored `repos/` directory.
 
-## How ingestion works today
+## How ingestion works
 
 ```mermaid
 flowchart TD
@@ -118,117 +146,116 @@ The chunker currently returns dictionaries. [models/chunk.py](models/chunk.py) d
 
 Both endpoints are **1-based and inclusive**, so this chunk maps to `src/app.py:1-2`. `Chunk` requires a positive start line and an end line at or after it. `RetrievedChunk` extends that model with a floating-point `distance` for search results.
 
-## Embedding and storage
+## Build an index
 
-Install the storage dependencies in the active environment.
+### 1. Set up the database and model
+
+From the activated virtual environment, install the additional dependencies for storage and retrieval.
 
 ```sh
 python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy "python-dotenv>=1,<2"
 ```
 
-Set `POSTGRES_PASSWORD` for Compose and `DATABASE_URL` for Python in the project-root `.env`. Use [.env.example](.env.example) only as a template. Use matching credentials and URL-encode special characters in the connection URL. An existing database retains its original password.
+Create a private `.env` at the project root using [.env.example](.env.example) as a template. Keep it out of Git. [core/config.py](core/config.py) gives explicit process variables priority and caches file settings. Restart Python after changing them.
 
-Compose expects an external Docker volume named `pgdata`. For a fresh setup, create it with `docker volume create pgdata` and run `docker compose up -d db`. PostgreSQL runs [storage/schema.sql](storage/schema.sql) on first initialization of an empty volume.
+| Variable | Used by | Value |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | Docker Compose | Local PostgreSQL password |
+| `DATABASE_URL` | Storage and retrieval | `postgresql://postgres:<encoded-password>@localhost:5432/vectordb` |
+| `OPENROUTER_API_KEY` | Answer generation | Private key, needed only for a live model request |
+| `OPENROUTER_MODEL` | Answer generation | Optional model ID, defaults to `openai/gpt-4.1-nano` |
 
-- `from embeddings.encoder import embed` loads MiniLM on first module import. The model may download on first use. Pass a list of strings to encode in batches of 64.
-- `from storage.store import store_chunks` exposes `store_chunks(repo_url, chunks)`. Pass the dictionaries from the chunker. This **replaces all stored chunks for that URL** in a transaction, including when the input list is empty. The return value is the input chunk count.
+Use the same password in both database settings. URL-encode special characters in the connection URL. The [Compose service](docker-compose.yml) expects an external volume named `pgdata`. For a fresh setup, start Docker and run the following commands.
+
+```sh
+docker volume create pgdata
+docker compose up -d db
+docker compose exec db pg_isready -U postgres -d vectordb
+```
+
+Wait for PostgreSQL to accept connections. The container runs [storage/schema.sql](storage/schema.sql) only when it initializes an empty volume. An existing volume keeps its data, schema and password. Use a dedicated development volume.
+
+### 2. Save a checkout to pgvector
+
+Run the following in a Python session from the project root. It reuses the checkout from the quick start or clones it if missing. Review the checkout for sensitive files before storing or sharing any excerpts.
+
+**Re-indexing replaces every stored chunk for the exact URL in one transaction.** An empty list would clear an existing index, so this example stops if it finds no usable content.
+
+```python
+from ingestion.ingest import chunk_files, clone_url, walk_repo
+from storage.store import store_chunks
+
+url = "https://github.com/AamirrH/Verbatim"
+root = clone_url(url, "repos/Verbatim")
+indexed, skipped = walk_repo(root)
+chunks = [
+    chunk
+    for relative_path, _ in indexed
+    for chunk in chunk_files(root / relative_path, relative_path)
+]
+
+if not chunks:
+    raise ValueError("No usable chunks found. Check the checkout before re-indexing.")
+
+print(f"Stored {store_chunks(url, chunks)} chunks.")
+```
+
+[The shared encoder](embeddings/encoder.py) loads `all-MiniLM-L6-v2` on import and may download it on first use. It encodes text in batches of 64. Each `repos` row has a unique URL. Its `chunks` rows contain a relative path, inclusive line range, source text and a 384-dimensional vector.
 
 ## Search an indexed repository
 
 Use the same `DATABASE_URL` and exact repository URL you used with `store_chunks`. Running ingestion alone does not populate the database.
 
 ```sh
-python -m retrieval.vector_search https://github.com/AamirrH/AskRepo "Where are binary files filtered?"
+python -m retrieval.vector_search https://github.com/AamirrH/Verbatim "Where are binary files filtered?"
 ```
 
-The CLI prints up to five ranked citations with cosine distances. Smaller values indicate closer matches. Unknown or empty repositories produce no output. To change the limit or use the source text, call `retrieve` directly.
+The search CLI embeds the question with the same MiniLM model used for indexing. PostgreSQL ranks chunks from the requested URL by cosine distance (`<=>`). The CLI prints up to five matches with line ranges and distances. Smaller values indicate closer matches. Unknown or empty repositories produce no output. To change the limit or use the source text, call `retrieve` directly.
 
 ```python
 from retrieval.vector_search import retrieve
 
-hits = retrieve("https://github.com/AamirrH/AskRepo", "Where are binary files filtered?", k=3)
+hits = retrieve("https://github.com/AamirrH/Verbatim", "Where are binary files filtered?", k=3)
 for hit in hits:
     print(f"{hit.file_path}:{hit.start_line}-{hit.end_line}", hit.text)
 ```
 
 ## Answer a question with OpenRouter
 
-Start with a stored repository and the dependencies from **Embedding and storage**. Install the Python client with `python -m pip install openai`. The client sends Chat Completions requests to [OpenRouter](https://openrouter.ai/docs/quickstart).
-
-Add the following settings to the project-root `.env`. Explicit process environment variables take precedence. Restart Python after editing the file because settings are cached. Keep real credentials out of `.env.example` and Git.
-
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | The same database used when indexing the repository |
-| `OPENROUTER_API_KEY` | Your private OpenRouter key |
-| `OPENROUTER_MODEL` | Optional provider/model ID, default `openai/gpt-4.1-nano` |
+After indexing, set `OPENROUTER_API_KEY` in your private `.env` and install the client with `python -m pip install openai`. Verbatim uses the OpenAI Python client to send Chat Completions requests to [OpenRouter](https://openrouter.ai/docs/quickstart).
 
 **Live requests send your question and retrieved source excerpts to OpenRouter and may spend credits.** Only use code you are authorized to share.
 
 ```sh
-python -m generation.answer https://github.com/AamirrH/AskRepo "Where are binary files filtered?"
+python -m generation.answer https://github.com/AamirrH/Verbatim "Where are binary files filtered?"
 ```
 
 The CLI prints the answer followed by all retrieved sources with distances. In Python, `generation.answer.answer(repo_url, question, k=5)` returns a dictionary containing `answer` and `sources`.
 
-- No hits returns an empty source list without calling the provider.
+- If retrieval finds no chunks, Verbatim returns `No indexed content found for this repo.` with an empty source list and skips the provider call.
 - If the model cannot find support in the excerpts, the prompt asks it to reply `I couldn't find this in the repository.` The retrieved evidence stays available for review.
 - Other replies require a citation such as `[ingestion/ingest.py:41-90]`. The response checker rejects empty or truncated answers and recognized citation labels outside the retrieved set. It cannot determine whether each cited passage supports the claim.
 
-## Planned question-answering architecture
+The [prompt builder](generation/prompt.py) labels the retrieved excerpts in rank order. The [response checker](generation/response.py) raises `InvalidAnswerError` for unusable replies. A valid label shows where to look. Read the cited code to verify the claim.
 
-AskRepo uses retrieval-augmented generation (RAG). Ingestion prepares the source evidence. Each question retrieves relevant excerpts from the selected repository and passes them to a language model with their citation labels.
+## Roadmap
 
-```mermaid
-flowchart LR
-    subgraph Indexing
-        Repo["POST /repos"] --> Worker["Ingestion worker"]
-        Worker --> Chunks["Filter and chunk"]
-        Chunks --> Embed["Embed chunks"]
-        Embed --> DB[("PostgreSQL + pgvector")]
-    end
-    subgraph Retrieval
-        Ask["POST /ask"] --> Query["Question and repo scope"]
-        Query --> Vector["Vector search"]
-        Query --> Text["Full-text search"]
-        DB --> Vector
-        DB --> Text
-        Vector --> Fusion["Reciprocal rank fusion"]
-        Text --> Fusion
-        Fusion --> Rank["Cross-encoder reranking"]
-    end
-    Rank --> Context["Excerpts with file and line labels"]
-    Context --> Answer["Grounded answer with citations or not found"]
-```
+| Planned work | Goal |
+| --- | --- |
+| FastAPI | Expose `POST /repos` for indexing and `POST /ask` for questions |
+| Retrieval evaluation | Use a golden set of questions and expected locations to measure recall@k and mean reciprocal rank |
+| Hybrid search | Combine PostgreSQL full-text search and vector rankings with reciprocal rank fusion, then rerank with a cross-encoder |
+| Code-aware chunking | Respect function boundaries and MiniLM's 256-token limit. Dense 50-line windows can be truncated during embedding today |
+| Background ingestion and streaming | Queue ingestion with arq and Redis, then stream answers with server-sent events |
+| Multi-tenancy and operations | Add tenant-level isolation, tracing, CI and deployment |
 
-### Storage and retrieval
-
-- **Storage.** A `repos` row identifies the repository. Its `chunks` rows hold the relative path, line range, text, and a 384-dimensional embedding. Re-indexing replaces the old chunks for that repository to avoid duplicates.
-- **Semantic search.** Sentence Transformers encodes chunks and questions with the same `all-MiniLM-L6-v2` model. PostgreSQL with pgvector ranks candidates by cosine distance (`<=>`). Smaller distances indicate closer matches.
-- **Keyword search.** PostgreSQL full-text search will provide a second candidate list for terms such as function names. Reciprocal rank fusion will combine the two lists using rank positions, avoiding a direct comparison of unlike scores.
-- **Reranking and answers.** A cross-encoder will score each shortlisted excerpt against the question. The answer generator will receive the best excerpts and their source labels. When the evidence is insufficient, it should say the answer was not found in the repository.
-
-**Why chunking will change.** The embedding model truncates inputs beyond 256 tokens. Fifty lines of dense code can exceed that limit. A later chunker will account for token length and function or class boundaries while preserving the original line ranges.
-
-### Technology roadmap
-
-| Area | Technology | Role |
-| --- | --- | --- |
-| Available now | Python, Git, pathlib, subprocess | Local cloning, file traversal, filtering, chunking |
-| Available now | Pydantic v2, pytest | Data validation and offline tests |
-| Persistence | PostgreSQL, pgvector, psycopg v3 | Store chunks and run repository-scoped searches |
-| Search | Sentence Transformers, PostgreSQL full-text search | Semantic and lexical retrieval |
-| API | FastAPI, Pydantic, server-sent events | Accept repositories and questions, stream answers |
-| Background work | arq, Redis | Run ingestion outside the HTTP request |
-| Operations | Docker Compose, GitHub Actions, Railway | Local services, continuous integration, deployment |
-| Observability | Langfuse / OpenTelemetry | Trace retrieval and answer generation |
-
-The next retrieval milestone is evaluation. A golden set of questions and expected source locations will measure **recall@k** (how much relevant evidence appears in the first `k` results) and **mean reciprocal rank** (how early the first relevant result appears). These measurements will guide changes to chunking, hybrid search, and reranking. Multi-tenant isolation will also require tenant-scoped storage and queries before shared use.
+Today, the URL selects a repository. It does not enforce access control between users.
 
 ## Project layout
 
 ```text
-AskRepo/
+Verbatim/
+|-- core/config.py                Project configuration and environment overrides
 |-- ingestion/ingest.py           CLI, repository processing and chunking
 |-- embeddings/encoder.py         Shared MiniLM encoder
 |-- storage/
@@ -239,6 +266,8 @@ AskRepo/
 |-- models/chunk.py               Chunk and RetrievedChunk schemas
 |-- examples/file_handling.py     Standalone file-handling exercise
 |-- tests/
+|   |-- postgres.py               Disposable PostgreSQL fixtures
+|   |-- test_config.py            Configuration and secret isolation tests
 |   |-- ingestion/                File selection, cloning and chunking
 |   |-- embeddings/               Offline encoder checks
 |   |-- generation/               Offline answer tests and pgvector integration
@@ -251,7 +280,7 @@ AskRepo/
 
 ## Running focused tests
 
-The tests create temporary files and mock Git cloning. Answer tests mock the OpenAI client and embedding model, including in the Docker suite. The default suite runs offline and skips Docker tests.
+The tests use temporary files and mock Git cloning. Answer tests mock the OpenAI client and embedding model, including in the Docker suite. The default suite runs offline and skips Docker tests.
 
 ```sh
 python -m pytest tests -v
@@ -262,15 +291,18 @@ python -m pytest tests/generation -v
 python -m pytest tests -k "overlap" -v
 ```
 
-For integration tests, install `numpy`, `pgvector` and `psycopg[binary]`, then start Docker. The tests use a disposable pgvector container with isolated storage and a random loopback port. The first run may pull the image.
+For integration tests, install `numpy`, `pgvector` and `psycopg[binary]`, then start Docker. The tests use a disposable pgvector container with isolated storage and a random loopback port. The first run may pull the image. The test switch still uses its original name, `ASKREPO_TEST_POSTGRES`. Set it in the shell, outside `.env`.
 
 ```powershell
 $env:ASKREPO_TEST_POSTGRES = "1"
 python -m pytest tests -q
 ```
 
+On macOS or Linux, run `ASKREPO_TEST_POSTGRES=1 python -m pytest tests -q`.
+
 ## Known CLI limitations
 
+- **Repository identity.** The full URL is the database key. After a rename, index the new URL before querying it. An index stored under a previous URL remains separate.
 - **Empty results.** If all files are filtered or all windows are blank, the CLI prints `TOTAL CHUNKS: 0` and then raises `IndexError` while printing the first sample. The chunker itself returns an empty list.
 - **Checkout reuse.** The destination uses the last URL component. Two repositories with the same name can share a destination, and a repeated run can read an older checkout. Check the local folder before relying on the output.
 - **Memory use.** The CLI collects all chunks in memory before printing the summary. Start with a small repository.
