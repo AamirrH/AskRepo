@@ -2,7 +2,7 @@
 
 AskRepo turns a GitHub repository into **searchable units of code with source locations**. The goal is to answer questions about a codebase and give readers a file and line range they can check for themselves.
 
-**Current status: ingestion, embedding and storage.** The CLI clones a repository, filters files and prints a sample chunk. The storage module separately embeds chunks and writes them to PostgreSQL. Search, answer generation and the API are planned.
+**Ingestion, storage and vector retrieval are available.** The CLI clones a repository, filters files and prints a sample chunk. The storage module separately embeds chunks and writes them to PostgreSQL. Vector search returns ranked citations for one stored repository. Answer generation and the API are planned.
 
 For example, a developer might ask *“Where does AskRepo reject binary files?”* A future answer could say *“The file filter checks the first 1,024 bytes for a null byte and skips the file if it finds one (`ingestion/ingest.py:55-57`).”* The [source check](ingestion/ingest.py#L55-L57) exists today. The rest of the pipeline will find that evidence and compose the answer.
 
@@ -133,6 +133,24 @@ Compose expects an external Docker volume named `pgdata`. For a fresh setup, cre
 - `from embeddings.encoder import embed` loads MiniLM on first module import. The model may download on first use. Pass a list of strings to encode in batches of 64.
 - `from storage.store import store_chunks` exposes `store_chunks(repo_url, chunks)`. Pass the dictionaries from the chunker. This **replaces all stored chunks for that URL** in a transaction, including when the input list is empty. The return value is the input chunk count.
 
+## Search an indexed repository
+
+Use the same `DATABASE_URL` and exact repository URL you used with `store_chunks`. Running ingestion alone does not populate the database.
+
+```sh
+python -m retrieval.vector_search https://github.com/AamirrH/AskRepo "Where are binary files filtered?"
+```
+
+The CLI prints up to five ranked citations with cosine distances. Smaller values indicate closer matches. Unknown or empty repositories produce no output. To change the limit or use the source text, call `retrieve` directly.
+
+```python
+from retrieval.vector_search import retrieve
+
+hits = retrieve("https://github.com/AamirrH/AskRepo", "Where are binary files filtered?", k=3)
+for hit in hits:
+    print(f"{hit.file_path}:{hit.start_line}-{hit.end_line}", hit.text)
+```
+
 ## Planned question-answering architecture
 
 AskRepo will use retrieval-augmented generation (RAG). Ingestion prepares the source evidence. Each question will retrieve relevant excerpts from the selected repository and pass them to a language model with their citation labels.
@@ -162,7 +180,7 @@ flowchart LR
 ### Storage and retrieval
 
 - **Storage.** A `repos` row identifies the repository. Its `chunks` rows hold the relative path, line range, text, and a 384-dimensional embedding. Re-indexing replaces the old chunks for that repository to avoid duplicates.
-- **Semantic search.** Sentence Transformers will encode chunks and questions with the same `all-MiniLM-L6-v2` model. PostgreSQL with pgvector will rank candidates by cosine distance (`<=>`). Smaller distances indicate closer matches.
+- **Semantic search.** Sentence Transformers encodes chunks and questions with the same `all-MiniLM-L6-v2` model. PostgreSQL with pgvector ranks candidates by cosine distance (`<=>`). Smaller distances indicate closer matches.
 - **Keyword search.** PostgreSQL full-text search will provide a second candidate list for terms such as function names. Reciprocal rank fusion will combine the two lists using rank positions, avoiding a direct comparison of unlike scores.
 - **Reranking and answers.** A cross-encoder will score each shortlisted excerpt against the question. The answer generator will receive the best excerpts and their source labels. When the evidence is insufficient, it should say the answer was not found in the repository.
 
@@ -181,7 +199,7 @@ flowchart LR
 | Operations | Docker Compose, GitHub Actions, Railway | Local services, continuous integration, deployment |
 | Observability | Langfuse / OpenTelemetry | Trace retrieval and answer generation |
 
-The first retrieval milestone is a repository-scoped vector search. A golden set of questions and expected source locations will then measure **recall@k** (how much relevant evidence appears in the first `k` results) and **mean reciprocal rank** (how early the first relevant result appears). These measurements will guide changes to chunking, hybrid search, and reranking. Multi-tenant isolation will also require tenant-scoped storage and queries before shared use.
+The next retrieval milestone is evaluation. A golden set of questions and expected source locations will measure **recall@k** (how much relevant evidence appears in the first `k` results) and **mean reciprocal rank** (how early the first relevant result appears). These measurements will guide changes to chunking, hybrid search, and reranking. Multi-tenant isolation will also require tenant-scoped storage and queries before shared use.
 
 ## Project layout
 
@@ -192,11 +210,13 @@ AskRepo/
 |-- storage/
 |   |-- store.py                  Transactional replacement of repository chunks
 |   +-- schema.sql                PostgreSQL tables and pgvector extension
+|-- retrieval/vector_search.py    Repository-scoped search and citation CLI
 |-- models/chunk.py               Chunk and RetrievedChunk schemas
 |-- examples/file_handling.py     Standalone file-handling exercise
 |-- tests/
 |   |-- ingestion/                File selection, cloning and chunking
 |   |-- embeddings/               Offline encoder checks
+|   |-- retrieval/                Search unit tests and pgvector regressions
 |   +-- storage/                  Storage tests and Docker integration tests
 |-- docker-compose.yml            Local PostgreSQL service
 |-- .env.example                  Configuration placeholders
@@ -211,6 +231,7 @@ The tests create temporary files and mock Git cloning. The default suite mocks t
 python -m pytest tests -v
 python -m pytest tests/ingestion/test_file_processing.py -v
 python -m pytest tests/ingestion/test_chunking.py -v
+python -m pytest tests/retrieval -v
 python -m pytest tests -k "overlap" -v
 ```
 
