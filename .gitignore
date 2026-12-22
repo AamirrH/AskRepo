@@ -9,6 +9,8 @@ repos/
 *.key
 credentials.*
 api_key*
+# Legacy local script with an inline database URL
+/retrieval.py
 
 # Python and test output
 .venv/
