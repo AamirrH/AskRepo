@@ -1,13 +1,12 @@
-import os
-
 import psycopg
 from pgvector.psycopg import register_vector
 
+from core.config import required_setting
 from embeddings.encoder import embed
 
 
 def store_chunks(repo_url: str, chunks: list[dict]) -> int:
-    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+    with psycopg.connect(required_setting("DATABASE_URL")) as conn:
         register_vector(conn)                         # must run AFTER the extension exists (schema.sql)
         with conn.cursor() as cur:
             cur.execute(

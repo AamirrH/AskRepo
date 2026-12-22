@@ -2,13 +2,13 @@
 
 AskRepo turns a GitHub repository into **searchable units of code with source locations**. The goal is to answer questions about a codebase and give readers a file and line range they can check for themselves.
 
-**Ingestion, storage and vector retrieval are available.** The CLI clones a repository, filters files and prints a sample chunk. The storage module separately embeds chunks and writes them to PostgreSQL. Vector search returns ranked citations for one stored repository. Answer generation and the API are planned.
+**AskRepo can answer questions about an indexed repository.** The CLI clones a repository, filters files and prints a sample chunk. The storage module separately embeds chunks and writes them to PostgreSQL. Vector search returns ranked citations for one stored repository. The answer CLI uses OpenRouter. The HTTP API is planned.
 
-For example, a developer might ask *“Where does AskRepo reject binary files?”* A future answer could say *“The file filter checks the first 1,024 bytes for a null byte and skips the file if it finds one (`ingestion/ingest.py:55-57`).”* The [source check](ingestion/ingest.py#L55-L57) exists today. The rest of the pipeline will find that evidence and compose the answer.
+For example, a developer might ask *“Where does AskRepo reject binary files?”* An example answer is *“The file filter checks the first 1,024 bytes for a null byte and skips the file if it finds one (`ingestion/ingest.py:55-57`).”* The [source check](ingestion/ingest.py#L55-L57) exists today.
 
 ## Quick start
 
-You need **Python 3.11+** and **Git** on your PATH. The current CLI uses the Python standard library. The tests also use Pydantic v2 and pytest. No database, model download, or API key is required.
+You need **Python 3.11+** and **Git** on your PATH. The ingestion CLI uses the Python standard library. The tests also use Pydantic v2 and pytest. The default offline tests and ingestion CLI need no database, model download, or API key.
 
 ```sh
 git clone https://github.com/AamirrH/AskRepo.git
@@ -25,7 +25,7 @@ Activate the environment in your shell.
 | macOS or Linux | `source .venv/bin/activate` |
 
 ```sh
-python -m pip install "pydantic>=2,<3" pytest
+python -m pip install "pydantic>=2,<3" pytest "python-dotenv>=1,<2"
 python -m pytest tests -q
 python -m ingestion.ingest
 ```
@@ -123,10 +123,10 @@ Both endpoints are **1-based and inclusive**, so this chunk maps to `src/app.py:
 Install the storage dependencies in the active environment.
 
 ```sh
-python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy
+python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy "python-dotenv>=1,<2"
 ```
 
-Set `POSTGRES_PASSWORD` for Compose and export `DATABASE_URL` in the shell running Python. See [.env.example](.env.example) for the format. Python reads the process environment directly. Use matching credentials and URL-encode special characters in the connection URL. An existing database retains its original password.
+Set `POSTGRES_PASSWORD` for Compose and `DATABASE_URL` for Python in the project-root `.env`. Use [.env.example](.env.example) only as a template. Use matching credentials and URL-encode special characters in the connection URL. An existing database retains its original password.
 
 Compose expects an external Docker volume named `pgdata`. For a fresh setup, create it with `docker volume create pgdata` and run `docker compose up -d db`. PostgreSQL runs [storage/schema.sql](storage/schema.sql) on first initialization of an empty volume.
 
@@ -151,9 +151,33 @@ for hit in hits:
     print(f"{hit.file_path}:{hit.start_line}-{hit.end_line}", hit.text)
 ```
 
+## Answer a question with OpenRouter
+
+Start with a stored repository and the dependencies from **Embedding and storage**. Install the Python client with `python -m pip install openai`. The client sends Chat Completions requests to [OpenRouter](https://openrouter.ai/docs/quickstart).
+
+Add the following settings to the project-root `.env`. Explicit process environment variables take precedence. Restart Python after editing the file because settings are cached. Keep real credentials out of `.env.example` and Git.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | The same database used when indexing the repository |
+| `OPENROUTER_API_KEY` | Your private OpenRouter key |
+| `OPENROUTER_MODEL` | Optional provider/model ID, default `openai/gpt-4.1-nano` |
+
+**Live requests send your question and retrieved source excerpts to OpenRouter and may spend credits.** Only use code you are authorized to share.
+
+```sh
+python -m generation.answer https://github.com/AamirrH/AskRepo "Where are binary files filtered?"
+```
+
+The CLI prints the answer followed by all retrieved sources with distances. In Python, `generation.answer.answer(repo_url, question, k=5)` returns a dictionary containing `answer` and `sources`.
+
+- No hits returns an empty source list without calling the provider.
+- If the model cannot find support in the excerpts, the prompt asks it to reply `I couldn't find this in the repository.` The retrieved evidence stays available for review.
+- Other replies require a citation such as `[ingestion/ingest.py:41-90]`. The response checker rejects empty or truncated answers and recognized citation labels outside the retrieved set. It cannot determine whether each cited passage supports the claim.
+
 ## Planned question-answering architecture
 
-AskRepo will use retrieval-augmented generation (RAG). Ingestion prepares the source evidence. Each question will retrieve relevant excerpts from the selected repository and pass them to a language model with their citation labels.
+AskRepo uses retrieval-augmented generation (RAG). Ingestion prepares the source evidence. Each question retrieves relevant excerpts from the selected repository and passes them to a language model with their citation labels.
 
 ```mermaid
 flowchart LR
@@ -184,7 +208,7 @@ flowchart LR
 - **Keyword search.** PostgreSQL full-text search will provide a second candidate list for terms such as function names. Reciprocal rank fusion will combine the two lists using rank positions, avoiding a direct comparison of unlike scores.
 - **Reranking and answers.** A cross-encoder will score each shortlisted excerpt against the question. The answer generator will receive the best excerpts and their source labels. When the evidence is insufficient, it should say the answer was not found in the repository.
 
-**Why chunking will change.** The planned embedding model truncates inputs beyond 256 tokens. Fifty lines of dense code can exceed that limit. A later chunker will account for token length and function or class boundaries while preserving the original line ranges.
+**Why chunking will change.** The embedding model truncates inputs beyond 256 tokens. Fifty lines of dense code can exceed that limit. A later chunker will account for token length and function or class boundaries while preserving the original line ranges.
 
 ### Technology roadmap
 
@@ -210,12 +234,14 @@ AskRepo/
 |-- storage/
 |   |-- store.py                  Transactional replacement of repository chunks
 |   +-- schema.sql                PostgreSQL tables and pgvector extension
+|-- generation/                   Prompt, OpenRouter answer CLI and citation checks
 |-- retrieval/vector_search.py    Repository-scoped search and citation CLI
 |-- models/chunk.py               Chunk and RetrievedChunk schemas
 |-- examples/file_handling.py     Standalone file-handling exercise
 |-- tests/
 |   |-- ingestion/                File selection, cloning and chunking
 |   |-- embeddings/               Offline encoder checks
+|   |-- generation/               Offline answer tests and pgvector integration
 |   |-- retrieval/                Search unit tests and pgvector regressions
 |   +-- storage/                  Storage tests and Docker integration tests
 |-- docker-compose.yml            Local PostgreSQL service
@@ -225,13 +251,14 @@ AskRepo/
 
 ## Running focused tests
 
-The tests create temporary files and mock Git cloning. The default suite mocks the embedding model and skips Docker tests.
+The tests create temporary files and mock Git cloning. Answer tests mock the OpenAI client and embedding model, including in the Docker suite. The default suite runs offline and skips Docker tests.
 
 ```sh
 python -m pytest tests -v
 python -m pytest tests/ingestion/test_file_processing.py -v
 python -m pytest tests/ingestion/test_chunking.py -v
 python -m pytest tests/retrieval -v
+python -m pytest tests/generation -v
 python -m pytest tests -k "overlap" -v
 ```
 
