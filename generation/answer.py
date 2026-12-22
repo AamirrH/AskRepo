@@ -2,9 +2,9 @@
 # JOB OF THIS FILE: take a question, fetch the best chunks from the DB,
 # hand them to an LLM, and get back an answer that cites its sources.
 
-import os
 from functools import cache
 
+from core.config import required_setting, setting
 from generation.prompt import SYSTEM, format_context
 from generation.response import checked_answer
 
@@ -15,9 +15,7 @@ DEFAULT_MODEL = "openai/gpt-4.1-nano"
 @cache
 def get_client():
     # Wait for a nonempty search result before requiring an API key.
-    key = os.getenv("OPENROUTER_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError("Set OPENROUTER_API_KEY to generate answers.")
+    key = required_setting("OPENROUTER_API_KEY")
 
     from openai import OpenAI          # the official OpenAI library speaks OpenRouter's API
 
@@ -45,7 +43,7 @@ def answer(repo_url: str, question: str, k: int = 5) -> dict:
     resp = get_client().chat.completions.create(
         # Step 2: send the request to the LLM and wait for its reply.
         # OpenRouter identifies the model by provider and name.
-        model=os.getenv("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL,
+        model=setting("OPENROUTER_MODEL") or DEFAULT_MODEL,
         temperature=0,
         # Temperature = randomness. 0 means "always pick the most likely words",
         # so the same question gives (almost) the same answer each time.

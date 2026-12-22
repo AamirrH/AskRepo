@@ -126,7 +126,7 @@ Install the storage dependencies in the active environment.
 python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy "python-dotenv>=1,<2"
 ```
 
-Set `POSTGRES_PASSWORD` for Compose and export `DATABASE_URL` in the shell running Python. See [.env.example](.env.example) for the format. Python reads the process environment directly. Use matching credentials and URL-encode special characters in the connection URL. An existing database retains its original password.
+Set `POSTGRES_PASSWORD` for Compose and `DATABASE_URL` for Python in the project-root `.env`. Use [.env.example](.env.example) only as a template. Use matching credentials and URL-encode special characters in the connection URL. An existing database retains its original password.
 
 Compose expects an external Docker volume named `pgdata`. For a fresh setup, create it with `docker volume create pgdata` and run `docker compose up -d db`. PostgreSQL runs [storage/schema.sql](storage/schema.sql) on first initialization of an empty volume.
 
@@ -155,12 +155,12 @@ for hit in hits:
 
 Start with a stored repository and the dependencies from **Embedding and storage**. Install the Python client with `python -m pip install openai`. The client sends Chat Completions requests to [OpenRouter](https://openrouter.ai/docs/quickstart).
 
-Set these process environment variables before starting Python. The CLI does not load a local environment file.
+Add the following settings to the project-root `.env`. Explicit process environment variables take precedence. Restart Python after editing the file because settings are cached. Keep real credentials out of `.env.example` and Git.
 
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | The same database used when indexing the repository |
-| `OPENROUTER_API_KEY` | Your OpenRouter key, supplied privately through your shell or IDE |
+| `OPENROUTER_API_KEY` | Your private OpenRouter key |
 | `OPENROUTER_MODEL` | Optional provider/model ID, default `openai/gpt-4.1-nano` |
 
 **Live requests send your question and retrieved source excerpts to OpenRouter and may spend credits.** Only use code you are authorized to share.

@@ -1,12 +1,12 @@
-import os
 import sys
 import psycopg                                    # Postgres driver
 from pgvector.psycopg import register_vector     # lets psycopg send numpy arrays as vector values
 
+from core.config import required_setting
 from embeddings.encoder import embed             # same model + settings used when storing chunks
 from models import RetrievedChunk                # Chunk fields + distance
 
-DSN = os.environ["DATABASE_URL"]
+DSN = required_setting("DATABASE_URL")
 
 QUERY = """
 SELECT c.file_path,                      -- r[0]
