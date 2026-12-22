@@ -2,23 +2,27 @@
 # JOB OF THIS FILE: take a question, fetch the best chunks from the DB,
 # hand them to an LLM, and get back an answer that cites its sources.
 
+import os
 from functools import cache
 
 from generation.prompt import SYSTEM, format_context
 
 
-MODEL = "gpt-4.1-nano"
+DEFAULT_MODEL = "openai/gpt-4.1-nano"
 
 
 @cache
 def get_client():
     # Wait for a nonempty search result before requiring an API key.
-    from openai import OpenAI          # the official OpenAI library; we use it to talk to the LLM
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("Set OPENROUTER_API_KEY to generate answers.")
 
-    # Creates the connection object to the LLM service.
-    # It automatically reads your API key from the environment variable OPENAI_API_KEY,
-    # so the key never appears in the code (and never gets pushed to GitHub).
-    return OpenAI()
+    from openai import OpenAI          # the official OpenAI library speaks OpenRouter's API
+
+    # Create one reusable connection object. Pass the OpenRouter key explicitly
+    # so the SDK never falls back to an unrelated OpenAI account.
+    return OpenAI(base_url="https://openrouter.ai/api/v1", api_key=key)
 
 
 def answer(repo_url: str, question: str, k: int = 5) -> dict:
@@ -39,7 +43,8 @@ def answer(repo_url: str, question: str, k: int = 5) -> dict:
 
     resp = get_client().chat.completions.create(
         # Step 2: send the request to the LLM and wait for its reply.
-        model=MODEL,                  # which model answers
+        # OpenRouter identifies the model by provider and name.
+        model=os.getenv("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL,
         temperature=0,
         # Temperature = randomness. 0 means "always pick the most likely words",
         # so the same question gives (almost) the same answer each time.
