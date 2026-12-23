@@ -10,7 +10,7 @@ The citation covers the retrieved chunk. The [specific check](ingestion/ingest.p
 
 ## What works today
 
-Verbatim runs locally through Python modules and command-line tools. The ingestion CLI previews files and chunks. A separate Python call persists the index. Once indexed, a repository supports local semantic search and cited answers through OpenRouter.
+Run [main.py](main.py) to clone, index and query a repository in one command. The individual modules are also available for inspecting each stage. The ingestion CLI alone previews files and chunks.
 
 ```mermaid
 flowchart TD
@@ -175,7 +175,25 @@ docker compose exec db pg_isready -U postgres -d vectordb
 
 Wait for PostgreSQL to accept connections. The container runs [storage/schema.sql](storage/schema.sql) only when it initializes an empty volume. An existing volume keeps its data, schema and password. Use a dedicated development volume.
 
-### 2. Save a checkout to pgvector
+### 2. Run the full pipeline
+
+From the project root, try local search first. This downloads MiniLM on first use and prints the top two excerpts. It needs no OpenRouter key.
+
+```sh
+python main.py https://github.com/AamirrH/Verbatim "Where are binary files filtered?" --search-only -k 2
+```
+
+For a cited answer, install the OpenAI client with `python -m pip install openai` and set `OPENROUTER_API_KEY` in your private `.env`. **Answer mode sends the question and selected code excerpts to OpenRouter and may use paid credits.** Only index repositories you trust and are authorized to share.
+
+```sh
+python main.py https://github.com/AamirrH/Verbatim "How does chunk overlap work?" --reuse-index
+```
+
+Run `python main.py` to enter the URL and question interactively. Add `--search-only` for interactive local search. Use `-k` to set the number of sources (default 5).
+
+By default, each run creates a fresh temporary checkout and **replaces the stored chunks for that URL**. An empty checkout leaves the old index intact. Use `--reuse-index` for follow-up questions without cloning or embedding the files again. The CLI removes a trailing slash and `.git` from the URL before indexing or searching. Run `python main.py --help` for all options.
+
+### Optional manual indexing
 
 Run the following in a Python session from the project root. It reuses the checkout from the quick start or clones it if missing. Review the checkout for sensitive files before storing or sharing any excerpts.
 
@@ -255,6 +273,7 @@ Today, the URL selects a repository. It does not enforce access control between 
 
 ```text
 Verbatim/
+|-- main.py                       Interactive and command-line pipeline
 |-- core/config.py                Project configuration and environment overrides
 |-- ingestion/ingest.py           CLI, repository processing and chunking
 |-- embeddings/encoder.py         Shared MiniLM encoder
@@ -300,9 +319,9 @@ python -m pytest tests -q
 
 On macOS or Linux, run `ASKREPO_TEST_POSTGRES=1 python -m pytest tests -q`.
 
-## Known CLI limitations
+## Known limitations
 
 - **Repository identity.** The full URL is the database key. After a rename, index the new URL before querying it. An index stored under a previous URL remains separate.
-- **Empty results.** If all files are filtered or all windows are blank, the CLI prints `TOTAL CHUNKS: 0` and then raises `IndexError` while printing the first sample. The chunker itself returns an empty list.
-- **Checkout reuse.** The destination uses the last URL component. Two repositories with the same name can share a destination, and a repeated run can read an older checkout. Check the local folder before relying on the output.
+- **Empty preview.** The standalone `python -m ingestion.ingest` preview raises `IndexError` when it tries to print the first sample from an empty result. The main CLI handles this case.
+- **Preview checkout reuse.** The standalone ingestion preview reuses the last URL component as its directory. Repeated runs can read older files or a repository with the same name. The main CLI uses a fresh checkout.
 - **Memory use.** The CLI collects all chunks in memory before printing the summary. Start with a small repository.
