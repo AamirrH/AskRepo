@@ -28,3 +28,9 @@ it('keeps closest matches available after abstention', () => {
   fireEvent.click(screen.getByText('Closest matches (1)'))
   expect(screen.getByText('app.py:1-2')).toBeTruthy()
 })
+
+
+it('shows the exact verified label', () => {
+  render(<AnswerCard result={{...result, answer:'See [app.py:1-2]', citations:{verified:1,total:1}}} select={vi.fn()} />)
+  expect(screen.getByText('✓ 1/1 citations verified')).toBeTruthy()
+})

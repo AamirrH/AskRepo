@@ -24,7 +24,7 @@ export function SourcePanel({ mock, url, source, sheet, close }: Props) {
       <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-mono-sm">
         <span className="flex text-primary"><Icon name="description" /></span>
         <span title={source.file_path} className="truncate">{source.file_path}</span>
-        <span className="text-primary shrink-0 tabular-nums">L{source.start_line}â€“{source.end_line}</span>
+        <span className="text-primary shrink-0 tabular-nums">L{source.start_line}–{source.end_line}</span>
       </div>
       <a href={githubLink(url, source)} target="_blank" rel="noreferrer"
         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-border bg-background text-label-sm hover:border-muted shrink-0">
