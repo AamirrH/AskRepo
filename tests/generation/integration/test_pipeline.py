@@ -131,3 +131,36 @@ def test_provider_failure_leaves_index_available_for_retry(index, sdk):
     sdk.create.side_effect = None
     sdk.reply("See [app.py:1-1].")
     assert answer(URL, QUESTION)["answer"] == "See [app.py:1-1]."
+
+
+def test_cli_indexes_then_reuses_the_same_repository(index, sdk, monkeypatch, tmp_path, capsys):
+    import main
+
+    url = "https://github.com/example/fixture"
+    clones = []
+
+    def clone(repo_url, destination):
+        clones.append(repo_url)
+        checkout = Path(destination)
+        checkout.mkdir()
+        (checkout / "app.py").write_bytes(b"def handler(): pass\n")
+        (checkout / "other.py").write_bytes(b"pass\n")
+        return checkout
+
+    monkeypatch.setattr(main, "ROOT", tmp_path)
+    monkeypatch.setattr(main, "clone_url", clone)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    sdk.reply("See [app.py:1-1].")
+    assert main.main([url + ".git", QUESTION, "-k", "1"]) == 0
+    output = capsys.readouterr().out
+    assert "Stored 2 chunks." in output
+    assert "See [app.py:1-1]." in output
+    assert "other.py" not in output
+
+    assert main.main([url, QUESTION, "--reuse-index", "--search-only"]) == 0
+    output = capsys.readouterr().out
+    assert "1. app.py:1-1" in output
+    assert "def handler(): pass" in output
+    assert "2. other.py:1-1" in output
+    assert clones == [url]
+    sdk.create.assert_called_once()
