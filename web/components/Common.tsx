@@ -6,7 +6,7 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
 
 export function Brand() {
   return <Link href="/" className="inline-flex shrink-0 items-center gap-2 font-headline text-title-sm rounded-sm">
-    <span className="text-primary" aria-hidden="true">❝</span> Verbatim
+    <span className="w-4 text-center text-primary" aria-hidden="true">❝</span> Verbatim
   </Link>
 }
 

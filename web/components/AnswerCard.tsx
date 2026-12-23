@@ -12,7 +12,7 @@ function Context({ result, select }: Props) {
   const cited = parseCitations(result.answer).map(label)
   const title = result.not_found ? 'Closest matches' : 'Retrieved context'
   return <div className="rounded bg-surface border border-border">
-    <div className="flex items-center gap-2 pr-3.5">
+    <div className="flex items-center gap-3 pr-3.5 min-h-[38px]">
       <button aria-expanded={open} onClick={() => setOpen(!open)}
         className="flex-1 px-3.5 py-2.5 text-left text-label-sm text-muted hover:text-text">
         {title} ({result.sources.length})
@@ -86,7 +86,7 @@ export function AnswerCard({ result, select }: Props) {
     </div>
     <div className={'flex items-center gap-1.5 text-label-sm ' + (warning ? 'text-warning' : 'text-success')}>
       <Icon name={warning ? 'warning' : 'check_circle'} />
-      {warning ? 'Warning: ' : '✓ '}{verified}/{total} citations verified
+      {warning ? 'Warning: ' : 'âœ“ '}{verified}/{total} citations verified
     </div>
     <Context result={result} select={select} />
   </>

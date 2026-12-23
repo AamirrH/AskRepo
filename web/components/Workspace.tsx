@@ -72,7 +72,7 @@ export function Workspace({ url, config }: { url: string; config: Options }) {
             <span className="text-primary flex"><Icon name="folder_code" size={15} /></span>
             <span className="truncate" title={path.slice(1)}>{path.slice(1)}</span>
             {count && <><span className="text-border hidden sm:inline">·</span>
-              <span className="text-muted hidden sm:inline shrink-0 tabular-nums">{count} chunks indexed</span></>}
+              <span className="text-muted hidden sm:inline shrink-0 tabular-nums">{count} {count === '1' ? 'chunk' : 'chunks'} indexed</span></>}
           </div>
         </div>
         <Link href="/" className="inline-flex items-center gap-1.5 text-label-sm text-muted hover:text-text shrink-0 rounded-sm px-2 py-1">
@@ -130,7 +130,7 @@ export function Workspace({ url, config }: { url: string; config: Options }) {
           </form>
         </div>
       </section>
-      <SourcePanel url={url} source={source} sheet={sheet} close={() => setSheet(false)} />
+      <SourcePanel mock={config.mock} url={url} source={source} sheet={sheet} close={() => setSheet(false)} />
     </main>
   </div>
 }
