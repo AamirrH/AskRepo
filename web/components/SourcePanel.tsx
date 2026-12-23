@@ -12,7 +12,7 @@ export function SourcePanel({ mock, url, source, sheet, close }: Props) {
     const desktop = window.matchMedia('(min-width: 1024px)')
     const sync = () => {
       if (sheet && !desktop.matches) dialog.current?.showModal()
-      else dialog.current?.close()
+      else if (dialog.current?.open) dialog.current.close()
     }
     sync()
     desktop.addEventListener('change', sync)
