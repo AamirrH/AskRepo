@@ -127,3 +127,11 @@ def test_cli_displays_answer_and_ranked_sources(retrieve, monkeypatch, capsys):
         "  src/app.py:41-42  distance=0.123",
         "  lib.py:1-1  distance=0.700",
     ]
+
+
+def test_explicit_openai_config_is_separate_from_router(retrieve, sdk, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "offline-direct")
+    answer(URL, QUESTION)
+    sdk.client.assert_called_once_with(api_key="offline-direct", base_url="https://api.openai.com/v1")
+    assert sdk.create.call_args.kwargs["model"] == "gpt-4.1-nano"

@@ -15,6 +15,11 @@ DEFAULT_MODEL = "openai/gpt-4.1-nano"
 @cache
 def get_client():
     # Wait for a nonempty search result before requiring an API key.
+    if setting("LLM_PROVIDER") == "openai":
+        from openai import OpenAI
+        return OpenAI(api_key=required_setting("OPENAI_API_KEY"),
+                      base_url="https://api.openai.com/v1")
+
     key = required_setting("OPENROUTER_API_KEY")
 
     from openai import OpenAI          # the official OpenAI library speaks OpenRouter's API
@@ -43,7 +48,8 @@ def answer(repo_url: str, question: str, k: int = 5) -> dict:
     resp = get_client().chat.completions.create(
         # Step 2: send the request to the LLM and wait for its reply.
         # OpenRouter identifies the model by provider and name.
-        model=setting("OPENROUTER_MODEL") or DEFAULT_MODEL,
+        model=("gpt-4.1-nano" if setting("LLM_PROVIDER") == "openai"
+               else setting("OPENROUTER_MODEL") or DEFAULT_MODEL),
         temperature=0,
         # Temperature = randomness. 0 means "always pick the most likely words",
         # so the same question gives (almost) the same answer each time.
