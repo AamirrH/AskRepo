@@ -7,13 +7,84 @@ import re
 import subprocess
 import sys
 
-from core.config import required_setting
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from citations import verify_citations
+from models.api import AskRequest, AskResponse, IndexRequest, IndexResponse
+from core.config import required_setting, setting
 from generation.answer import answer
 from generation.response import InvalidAnswerError
 from ingestion.ingest import IndexLimitError, index_repo
 
 
 ROOT = Path(__file__).resolve().parent
+
+
+app = FastAPI(title="Verbatim")
+os.environ.setdefault("HF_HOME", str(ROOT / ".cache" / "huggingface"))
+
+
+def cors(app):
+    # Resolve configuration when the ASGI stack starts, not when importing the CLI.
+    origins = setting("CORS_ORIGINS") or "http://localhost:5173"
+    allowed = [o.strip().rstrip("/") for o in origins.split(",") if o.strip() and "*" not in o]
+    return CORSMiddleware(app, allow_origins=allowed, allow_methods=["GET", "POST"],
+                          allow_headers=["Content-Type"])
+
+
+app.add_middleware(cors)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+def indexed_count(url: str) -> int:
+    import psycopg
+
+    with psycopg.connect(required_setting("DATABASE_URL")) as conn:
+        row = conn.execute(
+            "SELECT count(*) FROM chunks c JOIN repos r ON r.id = c.repo_id WHERE r.url = %s",
+            (url,),
+        ).fetchone()
+        return row[0]
+
+
+@app.post("/repos", response_model=IndexResponse, status_code=201,
+          responses={200: {"model": IndexResponse}})
+def create_repo(body: IndexRequest, response: Response):
+    url = body.repo_url
+    count = 0 if body.reindex else indexed_count(url)
+    if count:
+        response.status_code = 200
+        return IndexResponse(repo_url=url, chunks_indexed=count, already_indexed=True)
+    try:
+        count = index_repo(url)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise HTTPException(400, "Could not clone this public repository within 120 seconds.") from None
+    except IndexLimitError as error:
+        raise HTTPException(400, str(error)) from None
+    if not count:
+        raise HTTPException(400, "No indexable content found.")
+    return IndexResponse(repo_url=url, chunks_indexed=count, already_indexed=False)
+
+
+@app.post("/ask", response_model=AskResponse)
+def ask(body: AskRequest):
+    try:
+        result = answer(body.repo_url, body.question, body.k)
+    except InvalidAnswerError:
+        raise HTTPException(502, "The provider returned an invalid answer.") from None
+    if not result["sources"]:
+        raise HTTPException(404, "repo not indexed yet")
+    text = result["answer"]
+    return AskResponse(
+        **result,
+        citations=verify_citations(text, result["sources"]),
+        not_found=text.strip().startswith("I couldn't find this in the repository"),
+    )
 
 
 def parse_inputs(argv):
