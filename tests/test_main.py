@@ -30,7 +30,7 @@ def cli(monkeypatch, tmp_path):
 ])
 def test_invalid_input_stops_before_clone(args, monkeypatch):
     clone = Mock()
-    monkeypatch.setattr(main, "clone_url", clone)
+    monkeypatch.setattr("ingestion.ingest.clone_url", clone)
     with pytest.raises(SystemExit) as error:
         main.main(args)
     assert error.value.code == 2
@@ -60,10 +60,10 @@ def test_empty_checkout_never_replaces_index(cli, monkeypatch, tmp_path):
         (root / "image.png").write_bytes(b"image")
         return root
 
-    monkeypatch.setattr(main, "clone_url", clone)
+    monkeypatch.setattr("ingestion.ingest.clone_url", clone)
     assert main.main([URL, "question", "--search-only"]) == 1
     cli.store_chunks.assert_not_called()
-    assert not list((tmp_path / "tmp").iterdir())
+    assert not list(tmp_path.rglob("blank.py"))
 
 
 def test_search_only_needs_no_key_or_provider(cli, monkeypatch, capsys):

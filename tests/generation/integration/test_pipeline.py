@@ -148,7 +148,7 @@ def test_cli_indexes_then_reuses_the_same_repository(index, sdk, monkeypatch, tm
         return checkout
 
     monkeypatch.setattr(main, "ROOT", tmp_path)
-    monkeypatch.setattr(main, "clone_url", clone)
+    monkeypatch.setattr("ingestion.ingest.clone_url", clone)
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
     sdk.reply("See [app.py:1-1].")
     assert main.main([url + ".git", QUESTION, "-k", "1"]) == 0

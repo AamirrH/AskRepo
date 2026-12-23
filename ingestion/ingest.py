@@ -16,7 +16,7 @@ def clone_url(url : str, dest : str) -> Path :
     # The subprocess clones a repository from github to the destination path specified 
     # using the following command : git clone --depth 1 repo-url target-destination
     subprocess.run(["git","clone","--depth","1",url,str(destination_path)],
-                   check=True)
+                   check=True, timeout=120)
     return destination_path
 
 
@@ -104,26 +104,44 @@ def chunk_files(path: Path, rel: Path, size: int = 50, overlap: int = 10) -> lis
 
     return chunks
 
-if __name__ == "__main__":                           # runs only when you do `python ingest.py ...`, not on import
-    url = input("Enter repository URL : ")                               # first argument after the script name = the repo URL
-    root = clone_url(url, "repos/" + url.rstrip("/").split("/")[-1])   # folder name = last part of the URL
-    indexed, skipped = walk_repo(root)
 
-    print(f"\nINDEXED ({len(indexed)})")
-    for rel, _ in indexed:
-        print("  ", rel)
-    print(f"\nSKIPPED ({len(skipped)})")
-    for rel, reason in skipped:
-        print("  ", rel, "->", reason)
-
-    all_chunks = []
-    for rel, _ in indexed:                                   # indexed holds (relative_path, reason) tuples
-        all_chunks.extend(chunk_files(root / rel, rel))      # root / rel rebuilds the full path for opening
-
-    print(f"\nTOTAL CHUNKS: {len(all_chunks)}")
-    print(all_chunks[0])                                     # one sample chunk
+MAX_FILES = 3000
+MAX_CHUNKS = 12000
 
 
+class IndexLimitError(ValueError):
+    """The repository exceeds the synchronous indexing budget."""
 
 
-    
+def index_repo(url: str) -> int:
+    # A fresh checkout avoids stale files and collisions between different owners.
+    scratch = Path(__file__).resolve().parents[1] / "tmp"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as work:
+        root = clone_url(url, str(Path(work) / "checkout"))
+        indexed, _ = walk_repo(root)
+        chunks = []
+        count = 0
+        for rel, _ in indexed:
+            path = root / rel
+            if path.is_symlink() or path.name.startswith(".env"):
+                continue
+            count += 1
+            if count > MAX_FILES:
+                raise IndexLimitError(f"Repository exceeds the limit of {MAX_FILES} files.")
+            chunks.extend(chunk_files(path, rel))
+            if len(chunks) > MAX_CHUNKS:
+                raise IndexLimitError(f"Repository exceeds the limit of {MAX_CHUNKS} chunks.")
+
+    # Empty replacements would erase the previous index.
+    if not chunks:
+        return 0
+
+    from storage.store import store_chunks
+
+    return store_chunks(url, chunks)
+
+
+if __name__ == "__main__":
+    url = input("Enter repository URL : ").strip().rstrip("/").removesuffix(".git")
+    print(f"Stored {index_repo(url)} chunks.")

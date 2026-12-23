@@ -6,12 +6,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 from core.config import required_setting
 from generation.answer import answer
 from generation.response import InvalidAnswerError
-from ingestion.ingest import chunk_files, clone_url, walk_repo
+from ingestion.ingest import IndexLimitError, index_repo
 
 
 ROOT = Path(__file__).resolve().parent
@@ -47,34 +46,6 @@ def parse_inputs(argv):
     return args
 
 
-def index_repo(url):
-    # clone_url reuses existing directories. Give each run a fresh destination.
-    scratch = ROOT / "tmp"
-    scratch.mkdir(exist_ok=True)
-    print("Cloning repository...", flush=True)
-    with TemporaryDirectory(dir=scratch) as work:
-        root = clone_url(url, str(Path(work) / "checkout"))
-        files, _ = walk_repo(root)
-        chunks = []
-        for relative, _ in files:
-            path = root / relative
-            if path.is_symlink() or path.name.startswith(".env"):
-                continue
-            chunks.extend(chunk_files(path, relative))
-
-    # An empty replacement would erase a previously usable index.
-    if not chunks:
-        print("No usable chunks found. The index was left unchanged.", file=sys.stderr)
-        return False
-
-    print(f"Embedding {len(chunks)} chunks...", flush=True)
-    from storage.store import store_chunks
-
-    count = store_chunks(url, chunks)
-    print(f"Stored {count} chunks.")
-    return True
-
-
 def main(argv=None):
     try:
         args = parse_inputs(argv)
@@ -90,8 +61,13 @@ def main(argv=None):
 
         # Keep model downloads inside the project unless explicitly configured.
         os.environ.setdefault("HF_HOME", str(ROOT / ".cache" / "huggingface"))
-        if not args.reuse_index and not index_repo(args.url):
-            return 1
+        if not args.reuse_index:
+            print("Indexing repository...", flush=True)
+            count = index_repo(args.url)
+            if not count:
+                print("No usable chunks found. The index was left unchanged.", file=sys.stderr)
+                return 1
+            print(f"Stored {count} chunks.")
 
         if args.search_only:
             from retrieval.vector_search import retrieve
@@ -117,7 +93,9 @@ def main(argv=None):
     except (KeyboardInterrupt, EOFError):
         print("Cancelled.", file=sys.stderr)
         return 130
-    except subprocess.CalledProcessError:
+    except IndexLimitError as error:
+        print(error, file=sys.stderr)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         print("Clone failed. Check the URL and repository access.", file=sys.stderr)
     except ModuleNotFoundError as error:
         print(f"Missing module {error.name}. See README.md for installation.", file=sys.stderr)

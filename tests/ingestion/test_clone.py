@@ -17,7 +17,7 @@ def test_clone_uses_shallow_checkout(tmp_path: Path):
 
     assert result == destination
     run.assert_called_once_with(
-        ["git", "clone", "--depth", "1", URL, str(destination)], check=True
+        ["git", "clone", "--depth", "1", URL, str(destination)], check=True, timeout=120
     )
 
 
