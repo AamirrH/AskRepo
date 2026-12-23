@@ -48,7 +48,7 @@ export function Code({ source, preview }: { source: Source; preview: boolean }) 
         const tokens = highlighted?.source === source && highlighted.lines[i]
         return <div key={number} className="flex gap-4 px-2 bg-amber-tint border-l-2 border-primary">
           <span className="min-w-8 text-right select-none text-primary tabular-nums">{number}</span>
-          <code className={preview ? 'font-mono' : 'whitespace-pre font-mono'}>{tokens ? tokens.map((token, index) =>
+          <code className="whitespace-pre font-mono">{tokens ? tokens.map((token, index) =>
             <span key={index} style={{ color: token.color }}>{token.content}</span>) : line}</code>
         </div>
       })}

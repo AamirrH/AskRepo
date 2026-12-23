@@ -4,7 +4,7 @@ import type { Answer, Source } from '../lib/api'
 import { label, parseCitations } from '../lib/labels'
 import { Icon } from './Common'
 
-type Props = { result: Answer; select: (source: Source) => void }
+type Props = { selected?: Source; result: Answer; select: (source: Source) => void }
 
 function Context({ result, select }: Props) {
   const [distance, setDistance] = useState(false)
@@ -59,7 +59,7 @@ function citationNodes() {
   }
 }
 
-export function AnswerCard({ result, select }: Props) {
+export function AnswerCard({ result, select, selected }: Props) {
   const { verified, total } = result.citations
   const warning = verified < total
   if (result.not_found) return <div className="p-4 rounded bg-surface-elevated border border-border flex flex-col gap-3">
@@ -75,17 +75,17 @@ export function AnswerCard({ result, select }: Props) {
           const [ref] = parseCitations(String(children))
           if (!ref) return <span>{children}</span>
           const source = result.sources.find(s => label(s) === label(ref))
-          return <button disabled={!source} onClick={() => source && select(source)}
+          return <button aria-pressed={source ? selected === source : undefined} disabled={!source} onClick={() => source && select(source)}
             title={source ? 'Inspect source' : 'Unverified citation'}
             className={'inline-flex max-w-full break-all px-1.5 py-0.5 mx-0.5 rounded-sm border font-mono text-mono-sm transition-colors duration-state-change ease-state-change ' +
-              (source ? 'bg-amber-tint border-primary/40 text-primary hover:border-primary' : 'text-warning border-warning disabled:opacity-100')}>
+              (source ? 'bg-amber-tint border-primary/40 text-primary hover:border-primary aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-on-primary' : 'text-warning border-warning disabled:opacity-100')}>
             {label(ref)}
           </button>
         },
       }}>{result.answer}</Markdown>
     </div>
     <div className={'flex items-center gap-1.5 text-label-sm ' + (warning ? 'text-warning' : 'text-success')}>
-      <Icon name={warning ? 'warning' : 'check_circle'} />
+      {warning && <Icon name="warning" />}
       {warning ? 'Warning: ' : '✓ '}{verified}/{total} citations verified
     </div>
     <Context result={result} select={select} />

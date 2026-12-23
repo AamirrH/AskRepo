@@ -21,9 +21,9 @@ export function SourcePanel({ mock, url, source, sheet, close }: Props) {
 
   const panel = source ? <>
     <div className="px-gutter-md py-3 border-b border-border flex items-center justify-between gap-2 flex-wrap">
-      <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-mono-sm">
+      <div className="flex items-center gap-2 min-w-0 w-full lg:w-auto lg:flex-1 font-mono text-mono-sm">
         <span className="flex text-primary"><Icon name="description" /></span>
-        <span title={source.file_path} className="truncate">{source.file_path}</span>
+        <span title={source.file_path} className="break-all">{source.file_path}</span>
         <span className="text-primary shrink-0 tabular-nums">L{source.start_line}–{source.end_line}</span>
       </div>
       <a href={githubLink(url, source)} target="_blank" rel="noreferrer"
@@ -32,7 +32,11 @@ export function SourcePanel({ mock, url, source, sheet, close }: Props) {
       </a>
     </div>
     <Code source={source} preview={mock && source.file_path === 'src/db.py'} />
-  </> : <p className="p-gutter-md text-body-sm text-muted">Select a citation to inspect its source.</p>
+  </> : <div className="m-auto p-6 max-w-xs text-center">
+    <span className="text-muted"><Icon name="code_blocks" size={32} /></span>
+    <h2 className="text-title-sm mt-3">Source preview</h2>
+    <p className="mt-2 text-body-sm text-muted">Select a citation in an answer to see the file and highlighted lines here.</p>
+  </div>
 
   return <>
     <aside aria-label="Source inspector" className="hidden lg:flex lg:col-span-2 min-h-0 bg-surface flex-col">
