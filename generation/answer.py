@@ -53,7 +53,7 @@ def answer(repo_url: str, question: str, k: int = 5) -> dict:
             # The conversation we send: a list of messages, each with a role.
             {"role": "system", "content": SYSTEM},
             # role "system" = the rules from above.
-            {"role": "user", "content": f"Context:\n\n{format_context(chunks)}\n\nQuestion: {question}"},
+            {"role": "user", "content": f"<context>\n{format_context(chunks)}\n</context>\n\nQuestion: {question}"},
             # role "user" = the actual request: the retrieved chunks first, then the question.
             # This is the "augmented" part of RAG: the question plus the evidence.
         ],

@@ -66,7 +66,7 @@ def test_walk_to_cited_answer_with_overlapping_windows(tmp_path, index, sdk):
     assert hit.distance == pytest.approx(0)
     assert result["answer"] == "The handler is in [app.py:41-90]."
     prompt = sdk.create.call_args.kwargs["messages"][1]["content"]
-    assert prompt == f"Context:\n\n[app.py:41-90]\n{hit.text}\n\nQuestion: {QUESTION}"
+    assert prompt == f"<context>\n[app.py:41-90]\n{hit.text}\n</context>\n\nQuestion: {QUESTION}"
 
 
 def test_repository_filter_excludes_better_match_from_prompt(index, sdk):

@@ -42,8 +42,8 @@ def test_chat_request_contract_and_returned_sources(retrieve, sdk):
         messages=[
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": (
-                "Context:\n\n[src/app.py:41-42]\ndef café():\n    pass"
-                "\n\n---\n\n[lib.py:1-1]\nimport os\n\nQuestion: " + QUESTION
+                "<context>\n[src/app.py:41-42]\ndef café():\n    pass"
+                "\n\n---\n\n[lib.py:1-1]\nimport os\n</context>\n\nQuestion: " + QUESTION
             )},
         ],
     )
@@ -89,7 +89,7 @@ def test_client_reuse_does_not_share_conversation_state(retrieve, sdk):
     assert sdk.create.call_count == 2
     messages = sdk.create.call_args.kwargs["messages"]
     assert len(messages) == 2
-    assert messages[1]["content"] == "Context:\n\n[lib.py:1-1]\nimport os\n\nQuestion: second question"
+    assert messages[1]["content"] == "<context>\n[lib.py:1-1]\nimport os\n</context>\n\nQuestion: second question"
 
 
 def test_previous_repository_citation_cannot_be_reused(retrieve, sdk):
