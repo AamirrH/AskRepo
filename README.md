@@ -10,12 +10,14 @@ The citation covers the retrieved chunk. The [specific check](ingestion/ingest.p
 
 ## What works today
 
-Run [main.py](main.py) to clone, index and query a repository in one command. The individual modules are also available for inspecting each stage. The ingestion CLI alone previews files and chunks.
+Run [main.py](main.py) to clone, index and query a repository in one command. The individual modules are also available for inspecting each stage. The Next.js interface calls the same indexing and answering pipeline through FastAPI.
 
 ```mermaid
 flowchart TD
     URL["GitHub repository"] --> Ingest["Clone, filter and chunk"]
-    Ingest --> Preview["CLI preview"]
+    Web["Next.js"] --> API["FastAPI"]
+    API --> Ingest
+    API --> Q
     Ingest --> Store["store_chunks"]
     Store --> Embed["MiniLM chunk embeddings"]
     Embed --> DB[("PostgreSQL 17 + pgvector")]
@@ -36,41 +38,73 @@ flowchart TD
 
 ## Quick start
 
-You need **Python 3.11+** and **Git** on your PATH. The ingestion CLI uses the Python standard library. The tests also use Pydantic v2 and pytest. The default offline tests and ingestion CLI need no database, model download, or API key.
+Use Python 3.11+, Git, Docker Desktop and Node.js 22.14+ with npm. These commands use PowerShell. Start in a new checkout.
 
-```sh
+```powershell
 git clone https://github.com/AamirrH/Verbatim.git
 cd Verbatim
 python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install "fastapi[standard]" "pydantic>=2,<3" "python-dotenv>=1,<2" pytest
+python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy openai
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Activate the environment in your shell.
+### Terminal 1 — FastAPI
 
-| Shell | Command |
+Edit the private `.env` in the repository root. Set `POSTGRES_PASSWORD` and `DATABASE_URL` to match your local database. Use `LLM_PROVIDER=openrouter` with `OPENROUTER_API_KEY` (default model `openai/gpt-4.1-nano`), or `LLM_PROVIDER=openai` with `OPENAI_API_KEY` for direct GPT-4.1 nano. `CORS_ORIGINS` accepts comma-separated origins and defaults to `http://localhost:5173`. Wildcards are ignored. Restart the server after changing settings.
+
+```powershell
+docker volume create pgdata
+docker compose up -d db
+docker compose exec db pg_isready -U postgres -d vectordb
+fastapi dev main.py
+```
+
+The Compose volume is external. On a machine with native PostgreSQL, use a free host port for Docker and match it in `DATABASE_URL`. A fresh volume runs the schema automatically. See [database setup](#build-an-index) for details.
+
+### Terminal 2 — Next.js
+
+Start another PowerShell terminal at the repository root.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+cd web
+npm install
+$env:VITE_API_URL = 'http://127.0.0.1:8000'
+$env:VITE_USE_MOCK = 'false'
+npm run dev
+```
+
+Open [localhost:5173](http://localhost:5173). Try `https://github.com/octocat/Hello-World` and ask what greeting appears in the README. Select a citation to inspect its code. Live questions send excerpts to the configured provider and may use credits. Only submit trusted public repositories.
+
+**Frontend without a backend.** In `web/`, run `npm install`, set `$env:VITE_USE_MOCK = 'true'` and run `npm run dev`. Both routes use sample data. See [Frontend.md](web/Frontend.md) for SSR, API calls and state, and [DESIGN_TOKENS.md](web/DESIGN_TOKENS.md) for the Stitch inventory.
+
+### API
+
+Interactive documentation is at [localhost:8000/docs](http://127.0.0.1:8000/docs). Use the same normalized repository URL in both requests.
+
+| Route | Behavior |
 | --- | --- |
-| Windows PowerShell | `.\.venv\Scripts\Activate.ps1` |
-| Windows Command Prompt | `.venv\Scripts\activate.bat` |
-| macOS or Linux | `source .venv/bin/activate` |
+| `GET /health` | Returns `{"status":"ok"}` without checking external services |
+| `POST /repos` | Send `repo_url` and optional `reindex`. Returns 201 after indexing or 200 with the existing chunk count. Clone errors, empty repositories and exceeded limits return 400. |
+| `POST /ask` | Send `repo_url`, `question` (3–500 characters) and optional `k` (1–20, default 5). Returns `answer`, `sources`, `citations` and `not_found`. Empty retrieval returns 404. |
 
-```sh
-python -m pip install "pydantic>=2,<3" pytest "python-dotenv>=1,<2"
+Invalid input returns 422. Only HTTPS GitHub owner/repository URLs are accepted. A trailing slash and `.git` are removed. New indexes use a fresh shallow checkout with a 120-second clone timeout, up to 3,000 eligible files and 12,000 chunks. These are synchronous requests. Keep the service local because it has no authentication, tenant isolation or spending controls.
+
+### Tests in PowerShell
+
+```powershell
+# From the root with the virtual environment active
 python -m pytest tests -q
-python -m ingestion.ingest
+# Optional full suite with disposable Docker storage and mocked models
+$env:ASKREPO_TEST_POSTGRES = '1'
+python -m pytest tests -q
+Remove-Item Env:ASKREPO_TEST_POSTGRES
+cd web
+npm test
+npm run build
 ```
-
-At the prompt, paste a public repository URL. For a small first run, try the project itself.
-
-```text
-Enter repository URL : https://github.com/AamirrH/Verbatim
-```
-
-Run commands from the project root. The script clones into `repos/Verbatim/` relative to the working directory. Read the report in three parts.
-
-- **INDEXED** lists files that passed the filter. Here, indexing means selecting files for chunking. No database rows are written.
-- **SKIPPED** lists rejected files with reasons. Files under pruned directories never appear in either list.
-- **TOTAL CHUNKS** counts nonblank chunks across all selected files. The script then prints the first chunk as a Python dictionary.
-
-> Use a trusted repository without sensitive files. The current filter does not exclude every kind of credential file, and sample text is printed to the terminal. The checkout stays on disk under the Git-ignored `repos/` directory.
 
 ## How ingestion works
 
@@ -87,11 +121,10 @@ flowchart TD
     Filter -->|Accept| Chunk["chunk_files"]
     Chunk --> Window["Read overlapping line ranges"]
     Window --> Keep["Keep nonblank chunks with source locations"]
-    Keep --> Report["Print counts and a sample"]
-    Skip --> Report
+    Keep --> Store["Embed and store chunks"]
 ```
 
-All four functions live in [ingest.py](ingestion/ingest.py). The pipeline uses plain Python so each stage can be inspected and tested independently.
+The ingestion functions live in [ingest.py](ingestion/ingest.py). The pipeline uses plain Python so each stage can be inspected and tested independently.
 
 ### 1. Clone and walk
 
@@ -195,7 +228,7 @@ By default, each run creates a fresh temporary checkout and **replaces the store
 
 ### Optional manual indexing
 
-Run the following in a Python session from the project root. It reuses the checkout from the quick start or clones it if missing. Review the checkout for sensitive files before storing or sharing any excerpts.
+Run the following in a Python session from the project root. This low-level example reuses a local checkout or clones it if missing. Review the checkout for sensitive files before storing or sharing any excerpts.
 
 **Re-indexing replaces every stored chunk for the exact URL in one transaction.** An empty list would clear an existing index, so this example stops if it finds no usable content.
 
@@ -222,7 +255,7 @@ print(f"Stored {store_chunks(url, chunks)} chunks.")
 
 ## Search an indexed repository
 
-Use the same `DATABASE_URL` and exact repository URL you used with `store_chunks`. Running ingestion alone does not populate the database.
+Use the same `DATABASE_URL` and exact repository URL you used with `store_chunks`. Running the ingestion CLI also populates the database.
 
 ```sh
 python -m retrieval.vector_search https://github.com/AamirrH/Verbatim "Where are binary files filtered?"
@@ -260,7 +293,6 @@ The [prompt builder](generation/prompt.py) labels the retrieved excerpts in rank
 
 | Planned work | Goal |
 | --- | --- |
-| FastAPI | Expose `POST /repos` for indexing and `POST /ask` for questions |
 | Retrieval evaluation | Use a golden set of questions and expected locations to measure recall@k and mean reciprocal rank |
 | Hybrid search | Combine PostgreSQL full-text search and vector rankings with reciprocal rank fusion, then rerank with a cross-encoder |
 | Code-aware chunking | Respect function boundaries and MiniLM's 256-token limit. Dense 50-line windows can be truncated during embedding today |
@@ -273,7 +305,9 @@ Today, the URL selects a repository. It does not enforce access control between 
 
 ```text
 Verbatim/
-|-- main.py                       Interactive and command-line pipeline
+|-- web/                          Next.js App Router frontend
+|-- citations.py                  Exact source and line-range verification
+|-- main.py                       FastAPI app and command-line pipeline
 |-- core/config.py                Project configuration and environment overrides
 |-- ingestion/ingest.py           CLI, repository processing and chunking
 |-- embeddings/encoder.py         Shared MiniLM encoder
@@ -322,6 +356,4 @@ On macOS or Linux, run `ASKREPO_TEST_POSTGRES=1 python -m pytest tests -q`.
 ## Known limitations
 
 - **Repository identity.** The full URL is the database key. After a rename, index the new URL before querying it. An index stored under a previous URL remains separate.
-- **Empty preview.** The standalone `python -m ingestion.ingest` preview raises `IndexError` when it tries to print the first sample from an empty result. The main CLI handles this case.
-- **Preview checkout reuse.** The standalone ingestion preview reuses the last URL component as its directory. Repeated runs can read older files or a repository with the same name. The main CLI uses a fresh checkout.
 - **Memory use.** The CLI collects all chunks in memory before printing the summary. Start with a small repository.
