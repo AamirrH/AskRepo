@@ -36,3 +36,14 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.markdown pre { @apply overflow-auto bg-surface p-3 rounded; }
+.markdown code { @apply font-mono text-mono-md; }
+.markdown a { @apply underline text-primary; }
+.markdown ul { @apply list-disc pl-5; }
+.markdown ol { @apply list-decimal pl-5; }
+.markdown h1, .markdown h2, .markdown h3 { @apply text-title-sm; }
+.markdown blockquote { @apply border-l-2 border-border pl-3 text-muted; }
+.sheet::backdrop { background: var(--background); opacity: 0.5; }
+@keyframes enter { from { transform: translateY(100%); } }
+.sheet[open] { animation: enter var(--duration-surface-enter) var(--ease-surface-enter); }
