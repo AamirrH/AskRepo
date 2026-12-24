@@ -4,7 +4,7 @@
 
 > **Question**  Where does Verbatim detect binary files disguised as text?
 >
-> **Example answer**  The file filter checks the first 1,024 bytes for a null byte. If it finds one, it skips the file as binary content. [`[ingestion/ingest.py:41-90]`](ingestion/ingest.py#L41-L90)
+> **Example answer**  The file filter skips a file as binary content if it finds a null byte anywhere in the file. [`[ingestion/ingest.py:41-90]`](ingestion/ingest.py#L41-L90)
 
 The citation covers the retrieved chunk. The [specific check](ingestion/ingest.py#L55-L57) is on lines 55 through 57. Line numbers are 1-based and inclusive.
 
@@ -143,7 +143,7 @@ The walker returns separate lists of accepted and rejected files. Each entry con
 | Excluded final extension, case-insensitive | `logo.PNG`, `archive.zip`, `font.woff2` | `extension-file` |
 | Zero bytes | Empty `app.py` | `empty` |
 | More than 200,000 bytes | A 200,001-byte file | `too large (200001 bytes)` |
-| Null byte in the first 1,024 bytes | A PNG renamed to `notes.txt` | `binary content` |
+| Null byte anywhere in an eligible file | A PNG renamed to `notes.txt` | `binary content` |
 | All checks pass | `README.md`, `LICENSE`, `src/app.py` | `ok` |
 
 The size limit is inclusive. The null-byte check is a heuristic and can miss binary content beyond the sampled prefix. A whitespace-only file can pass this filter and still produce zero chunks.

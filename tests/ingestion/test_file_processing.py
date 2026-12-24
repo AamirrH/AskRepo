@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from ingestion.ingest import should_index, walk_repo
+import pytest
+
+from ingestion.ingest import MAX_BYTES, should_index, walk_repo
 
 
 def test_lockfiles_are_rejected_before_content_checks(tmp_path: Path):
@@ -57,6 +59,13 @@ def test_png_disguised_as_text_is_skipped(tmp_path: Path):
 def test_null_at_end_of_first_kilobyte_is_detected(tmp_path: Path):
     path = tmp_path / "data"
     path.write_bytes(b"x" * 1023 + b"\x00more")
+    assert should_index(path) == (False, "binary content")
+
+
+@pytest.mark.parametrize("offset", [1024, MAX_BYTES - 1])
+def test_late_nul_is_rejected_before_chunking(tmp_path: Path, offset):
+    path = tmp_path / "data.txt"
+    path.write_bytes(b"x" * offset + b"\x00")
     assert should_index(path) == (False, "binary content")
 
 

@@ -52,6 +52,26 @@ def test_missing_key_stops_before_indexing(cli, monkeypatch, capsys):
     main.index_repo.assert_not_called()
 
 
+@pytest.mark.parametrize("include_source", [True, False])
+def test_late_nul_never_reaches_storage(cli, monkeypatch, include_source):
+    def clone(url, dest):
+        root = Path(dest)
+        root.mkdir()
+        (root / "fixture.txt").write_bytes(b"header\n" * 200 + b"\x00")
+        if include_source:
+            (root / "app.py").write_bytes(b"print(42)\n")
+        return root
+
+    monkeypatch.setattr("ingestion.ingest.clone_url", clone)
+    assert main.index_repo(URL) == int(include_source)
+    if include_source:
+        cli.store_chunks.assert_called_once_with(URL, [
+            {"file_path": "app.py", "start_line": 1, "end_line": 1, "text": "print(42)\n"}
+        ])
+    else:
+        cli.store_chunks.assert_not_called()
+
+
 def test_empty_checkout_never_replaces_index(cli, monkeypatch, tmp_path):
     def clone(url, dest):
         root = Path(dest)

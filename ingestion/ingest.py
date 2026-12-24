@@ -53,7 +53,7 @@ def should_index(path: Path) -> tuple[bool,str]:
     if size > MAX_BYTES:
         return False, f"too large ({size} bytes)"
     with open(path, "rb") as f:                      # "rb" = read raw bytes, not text
-        if b"\0" in f.read(1024):                    # read first 1KB; a null byte almost never appears in text files
+        if b"\0" in f.read(MAX_BYTES):               # PostgreSQL rejects NUL anywhere in the file
             return False, "binary content"           # catches binaries with no obvious extension
     return True, "ok"                                # passed every check, so index it
 
