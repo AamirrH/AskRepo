@@ -13,8 +13,8 @@ def sdk(monkeypatch):
     module = ModuleType("openai")
     module.OpenAI = Mock()
     monkeypatch.setitem(sys.modules, "openai", module)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "offline-test")
-    monkeypatch.delenv("OPENROUTER_MODEL", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "offline-test")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
     create = module.OpenAI.return_value.chat.completions.create
 
     def reply(text):

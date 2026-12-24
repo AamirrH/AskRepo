@@ -90,7 +90,7 @@ def ask(body: AskRequest):
 def parse_inputs(argv):
     parser = argparse.ArgumentParser(
         description="Index a public GitHub repository and ask a question.",
-        epilog="Answers send excerpts to the configured provider and may cost credits. "
+        epilog="Answers send excerpts to Google Gemini and may cost credits. "
                "Use --search-only for local retrieval.",
     )
     parser.add_argument("url", nargs="?", help="https://github.com/owner/repo")
@@ -123,12 +123,12 @@ def main(argv=None):
         try:
             required_setting("DATABASE_URL")
             if not args.search_only:
-                required_setting("OPENAI_API_KEY" if setting("LLM_PROVIDER") == "openai" else "OPENROUTER_API_KEY")
+                required_setting("GEMINI_API_KEY")
         except RuntimeError as error:
             print(error, file=sys.stderr)
             return 1
         if not args.search_only:
-            print("Answer mode sends excerpts to the configured provider and may use credits.")
+            print("Answer mode sends excerpts to Google Gemini and may use credits.")
 
         # Keep model downloads inside the project unless explicitly configured.
         os.environ.setdefault("HF_HOME", str(ROOT / ".cache" / "huggingface"))

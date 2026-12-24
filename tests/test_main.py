@@ -16,7 +16,7 @@ def cli(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "ROOT", tmp_path)
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
     monkeypatch.setenv("DATABASE_URL", "offline-db")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "offline-test")
+    monkeypatch.setenv("GEMINI_API_KEY", "offline-test")
     store = ModuleType("storage.store")
     store.store_chunks = Mock(return_value=1)
     monkeypatch.setitem(sys.modules, "storage.store", store)
@@ -45,10 +45,10 @@ def test_interactive_mode_normalizes_url_and_passes_question(monkeypatch):
 
 
 def test_missing_key_stops_before_indexing(cli, monkeypatch, capsys):
-    monkeypatch.delenv("OPENROUTER_API_KEY")
+    monkeypatch.delenv("GEMINI_API_KEY")
     monkeypatch.setattr(main, "index_repo", Mock())
     assert main.main([URL, "question"]) == 1
-    assert "OPENROUTER_API_KEY" in capsys.readouterr().err
+    assert "GEMINI_API_KEY" in capsys.readouterr().err
     main.index_repo.assert_not_called()
 
 
@@ -67,7 +67,7 @@ def test_empty_checkout_never_replaces_index(cli, monkeypatch, tmp_path):
 
 
 def test_search_only_needs_no_key_or_provider(cli, monkeypatch, capsys):
-    monkeypatch.delenv("OPENROUTER_API_KEY")
+    monkeypatch.delenv("GEMINI_API_KEY")
     search = ModuleType("retrieval.vector_search")
     search.retrieve = Mock(return_value=[])
     monkeypatch.setitem(sys.modules, "retrieval.vector_search", search)
