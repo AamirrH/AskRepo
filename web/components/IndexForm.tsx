@@ -54,7 +54,7 @@ export function IndexForm({ config }: { config: Options }) {
     </form>
     <div className="mt-gutter-md flex flex-wrap items-center justify-center gap-gutter-sm">
       <span className="text-body-sm text-muted mr-1">Try an example</span>
-      {['pallets/flask', 'tiangolo/fastapi', 'vercel/next.js'].map(repo =>
+      {['lukeed/clsx', 'pallets/itsdangerous', 'go-chi/chi'].map(repo =>
         <button className="font-mono text-mono-sm rounded px-2 py-2 text-muted hover:text-text hover:bg-surface aria-pressed:text-primary aria-pressed:bg-amber-tint" key={repo} disabled={busy} aria-pressed={url === 'https://github.com/' + repo}
           onClick={() => { setUrl('https://github.com/' + repo); setError(''); input.current?.focus() }}>
           {repo}
