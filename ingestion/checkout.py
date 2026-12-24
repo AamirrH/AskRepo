@@ -10,6 +10,12 @@ import time
 
 
 def run_clone(command: list[str], timeout: float) -> None:
+    # Git for Windows expects a normal destination, even with long paths enabled.
+    if os.name == "nt" and command[-1].startswith("\\\\?\\"):
+        dest = command[-1][4:]
+        if dest.startswith("UNC\\"):
+            dest = "\\\\" + dest[4:]
+        command = [*command[:-1], dest]
     # subprocess.run kills only the immediate process on timeout. Git for
     # Windows can leave a child writing the checkout after its launcher exits.
     with subprocess.Popen(command, start_new_session=os.name != "nt") as process:
@@ -47,7 +53,14 @@ def _cleanup(directory):
 
 @contextmanager
 def checkout_directory():
-    directory = tempfile.TemporaryDirectory(prefix="verbatim-")
+    # Git's core.longpaths covers Git only. Python also needs an extended
+    # Windows path when walking and removing deeply nested checkout files.
+    base = os.path.abspath(tempfile.gettempdir())
+    if os.name == "nt" and not base.startswith("\\\\?\\"):
+        if base.startswith("\\\\"):
+            base = "UNC\\" + base[2:]
+        base = "\\\\?\\" + base
+    directory = tempfile.TemporaryDirectory(prefix="verbatim-", dir=base)
     try:
         yield directory.name
     except BaseException:

@@ -15,8 +15,8 @@ def clone_url(url : str, dest : str) -> Path :
     destination_path = Path(dest)
     if destination_path.exists():
         return destination_path
-    # A shallow clone only needs the current revision.
-    run_clone(["git", "clone", "--depth", "1", url, str(destination_path)], timeout=120)
+    # Enable Git for Windows long paths for this shallow clone only.
+    run_clone(["git", "-c", "core.longpaths=true", "clone", "--depth", "1", url, str(destination_path)], timeout=120)
     return destination_path
 
 

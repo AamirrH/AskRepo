@@ -72,3 +72,16 @@ def test_timeout_releases_child_process_lock(tmp_path):
         checkout.run_clone([sys.executable, "-c", parent, child, str(lock)], timeout=2)
     # Unlink fails on Windows if the child still owns the open file.
     lock.unlink()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows extended paths")
+def test_deep_checkout_is_indexable_and_removed():
+    with checkout.checkout_directory() as work:
+        root = Path(work)
+        source = root / ("a" * 120) / ("b" * 120) / "example.py"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"pass")
+        indexed, _ = ingest.walk_repo(root)
+        assert len(indexed) == 1
+        assert root / indexed[0][0] == source
+    assert not root.exists()
