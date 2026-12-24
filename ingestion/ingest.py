@@ -114,10 +114,8 @@ class IndexLimitError(ValueError):
 
 
 def index_repo(url: str) -> int:
-    # A fresh checkout avoids stale files and collisions between different owners.
-    scratch = Path(__file__).resolve().parents[1] / "tmp"
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=scratch) as work:
+    # Keep cloned Python files outside the project watched by fastapi dev.
+    with tempfile.TemporaryDirectory(prefix="verbatim-") as work:
         root = clone_url(url, str(Path(work) / "checkout"))
         indexed, _ = walk_repo(root)
         chunks = []
