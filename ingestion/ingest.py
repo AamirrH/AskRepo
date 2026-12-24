@@ -1,7 +1,10 @@
-import subprocess, tempfile
 import os
-import sys
 from pathlib import Path ##  convert the file path from a string to a Path object
+
+if __package__:
+    from .checkout import checkout_directory, run_clone
+else:
+    from checkout import checkout_directory, run_clone
 
 
 ## clone-url starts a subprocess that performs the actual git clone function to a specified repository link
@@ -12,11 +15,8 @@ def clone_url(url : str, dest : str) -> Path :
     destination_path = Path(dest)
     if destination_path.exists():
         return destination_path
-    # run an actual git command from the shell using a subprocess.
-    # The subprocess clones a repository from github to the destination path specified 
-    # using the following command : git clone --depth 1 repo-url target-destination
-    subprocess.run(["git","clone","--depth","1",url,str(destination_path)],
-                   check=True, timeout=120)
+    # A shallow clone only needs the current revision.
+    run_clone(["git", "clone", "--depth", "1", url, str(destination_path)], timeout=120)
     return destination_path
 
 
@@ -115,7 +115,7 @@ class IndexLimitError(ValueError):
 
 def index_repo(url: str) -> int:
     # Keep cloned Python files outside the project watched by fastapi dev.
-    with tempfile.TemporaryDirectory(prefix="verbatim-") as work:
+    with checkout_directory() as work:
         root = clone_url(url, str(Path(work) / "checkout"))
         indexed, _ = walk_repo(root)
         chunks = []
