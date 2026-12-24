@@ -9,19 +9,18 @@ from generation.prompt import SYSTEM, format_context
 from generation.response import checked_answer
 
 
-DEFAULT_MODEL = "openai/gpt-4.1-nano"
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
 
 
 @cache
 def get_client():
     # Wait for a nonempty search result before requiring an API key.
-    key = required_setting("OPENROUTER_API_KEY")
+    key = required_setting("GEMINI_API_KEY")
+    from openai import OpenAI
 
-    from openai import OpenAI          # the official OpenAI library speaks OpenRouter's API
-
-    # Create one reusable connection object. Pass the OpenRouter key explicitly
-    # so the SDK never falls back to an unrelated OpenAI account.
-    return OpenAI(base_url="https://openrouter.ai/api/v1", api_key=key)
+    # Google accepts Chat Completions directly. Pin the endpoint so legacy
+    # provider settings cannot route repository excerpts to another service.
+    return OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=key)
 
 
 def answer(repo_url: str, question: str, k: int = 5) -> dict:
@@ -42,18 +41,13 @@ def answer(repo_url: str, question: str, k: int = 5) -> dict:
 
     resp = get_client().chat.completions.create(
         # Step 2: send the request to the LLM and wait for its reply.
-        # OpenRouter identifies the model by provider and name.
-        model=setting("OPENROUTER_MODEL") or DEFAULT_MODEL,
-        temperature=0,
-        # Temperature = randomness. 0 means "always pick the most likely words",
-        # so the same question gives (almost) the same answer each time.
-        # That matters for evals: you want changes in results to come from YOUR changes,
-        # not from random noise.
+        # Use Google's model ID and the model's default sampling settings.
+        model=setting("GEMINI_MODEL") or DEFAULT_MODEL,
         messages=[
             # The conversation we send: a list of messages, each with a role.
             {"role": "system", "content": SYSTEM},
             # role "system" = the rules from above.
-            {"role": "user", "content": f"Context:\n\n{format_context(chunks)}\n\nQuestion: {question}"},
+            {"role": "user", "content": f"<context>\n{format_context(chunks)}\n</context>\n\nQuestion: {question}"},
             # role "user" = the actual request: the retrieved chunks first, then the question.
             # This is the "augmented" part of RAG: the question plus the evidence.
         ],

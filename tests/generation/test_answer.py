@@ -34,16 +34,15 @@ def test_chat_request_contract_and_returned_sources(retrieve, sdk):
     result = answer(URL, QUESTION)
     retrieve.assert_called_once_with(URL, QUESTION, 5)
     sdk.client.assert_called_once_with(
-        api_key="offline-test", base_url="https://openrouter.ai/api/v1"
+        api_key="offline-test", base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
     )
     sdk.create.assert_called_once_with(
-        model="openai/gpt-4.1-nano",
-        temperature=0,
+        model="gemini-3.1-flash-lite",
         messages=[
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": (
-                "Context:\n\n[src/app.py:41-42]\ndef café():\n    pass"
-                "\n\n---\n\n[lib.py:1-1]\nimport os\n\nQuestion: " + QUESTION
+                "<context>\n[src/app.py:41-42]\ndef café():\n    pass"
+                "\n\n---\n\n[lib.py:1-1]\nimport os\n</context>\n\nQuestion: " + QUESTION
             )},
         ],
     )
@@ -52,7 +51,7 @@ def test_chat_request_contract_and_returned_sources(retrieve, sdk):
 
 @pytest.mark.parametrize("k", [0, 1, 10])
 def test_empty_search_needs_no_credentials(retrieve, sdk, monkeypatch, k):
-    monkeypatch.delenv("OPENROUTER_API_KEY")
+    monkeypatch.delenv("GEMINI_API_KEY")
     retrieve.return_value = []
     assert answer(URL, QUESTION, k=k) == {
         "answer": "No indexed content found for this repo.", "sources": []
@@ -62,22 +61,23 @@ def test_empty_search_needs_no_credentials(retrieve, sdk, monkeypatch, k):
 
 
 @pytest.mark.parametrize("key", [None, "", "   "])
-def test_missing_router_key_never_uses_openai_account(retrieve, sdk, monkeypatch, key):
+def test_missing_gemini_key_never_uses_legacy_credentials(retrieve, sdk, monkeypatch, key):
     monkeypatch.setenv("OPENAI_API_KEY", "unrelated-test-account")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "unused-router-key")
     if key is None:
-        monkeypatch.delenv("OPENROUTER_API_KEY")
+        monkeypatch.delenv("GEMINI_API_KEY")
     else:
-        monkeypatch.setenv("OPENROUTER_API_KEY", key)
-    with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
+        monkeypatch.setenv("GEMINI_API_KEY", key)
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
         answer(URL, QUESTION)
     sdk.client.assert_not_called()
 
 
-@pytest.mark.parametrize("model", ["provider/custom-model", "  ", ""])
+@pytest.mark.parametrize("model", [" gemini-3.5-flash ", "  ", ""])
 def test_model_selection(retrieve, sdk, monkeypatch, model):
-    monkeypatch.setenv("OPENROUTER_MODEL", model)
+    monkeypatch.setenv("GEMINI_MODEL", model)
     answer(URL, QUESTION)
-    assert sdk.create.call_args.kwargs["model"] == (model.strip() or "openai/gpt-4.1-nano")
+    assert sdk.create.call_args.kwargs["model"] == (model.strip() or "gemini-3.1-flash-lite")
 
 
 def test_client_reuse_does_not_share_conversation_state(retrieve, sdk):
@@ -89,7 +89,7 @@ def test_client_reuse_does_not_share_conversation_state(retrieve, sdk):
     assert sdk.create.call_count == 2
     messages = sdk.create.call_args.kwargs["messages"]
     assert len(messages) == 2
-    assert messages[1]["content"] == "Context:\n\n[lib.py:1-1]\nimport os\n\nQuestion: second question"
+    assert messages[1]["content"] == "<context>\n[lib.py:1-1]\nimport os\n</context>\n\nQuestion: second question"
 
 
 def test_previous_repository_citation_cannot_be_reused(retrieve, sdk):
@@ -127,3 +127,15 @@ def test_cli_displays_answer_and_ranked_sources(retrieve, monkeypatch, capsys):
         "  src/app.py:41-42  distance=0.123",
         "  lib.py:1-1  distance=0.700",
     ]
+
+
+@pytest.mark.parametrize("legacy", ["openai", "openrouter"])
+def test_legacy_settings_cannot_redirect_gemini_requests(retrieve, sdk, monkeypatch, legacy):
+    monkeypatch.setenv("LLM_PROVIDER", legacy)
+    monkeypatch.setenv("OPENROUTER_MODEL", "obsolete")
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    answer(URL, QUESTION)
+    sdk.client.assert_called_once_with(
+        api_key="offline-test", base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
+    )
+    assert sdk.create.call_args.kwargs["model"] == "gemini-3.1-flash-lite"

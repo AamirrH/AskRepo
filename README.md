@@ -1,21 +1,23 @@
 # Verbatim
 
-**Ask questions about a GitHub repository and check the answer against the source.** Verbatim retrieves relevant code, sends the excerpts to a language model through OpenRouter, and checks the citation labels in the reply.
+**Ask questions about a GitHub repository and check the answer against the source.** Verbatim retrieves relevant code, sends the excerpts to a language model directly through Google Gemini, and checks the citation labels in the reply.
 
 > **Question**  Where does Verbatim detect binary files disguised as text?
 >
-> **Example answer**  The file filter checks the first 1,024 bytes for a null byte. If it finds one, it skips the file as binary content. [`[ingestion/ingest.py:41-90]`](ingestion/ingest.py#L41-L90)
+> **Example answer**  The file filter skips a file as binary content if it finds a null byte anywhere in the file. [`[ingestion/ingest.py:41-90]`](ingestion/ingest.py#L41-L90)
 
 The citation covers the retrieved chunk. The [specific check](ingestion/ingest.py#L55-L57) is on lines 55 through 57. Line numbers are 1-based and inclusive.
 
 ## What works today
 
-Verbatim runs locally through Python modules and command-line tools. The ingestion CLI previews files and chunks. A separate Python call persists the index. Once indexed, a repository supports local semantic search and cited answers through OpenRouter.
+Run [main.py](main.py) to clone, index and query a repository in one command. The individual modules are also available for inspecting each stage. The Next.js interface calls the same indexing and answering pipeline through FastAPI.
 
 ```mermaid
 flowchart TD
     URL["GitHub repository"] --> Ingest["Clone, filter and chunk"]
-    Ingest --> Preview["CLI preview"]
+    Web["Next.js"] --> API["FastAPI"]
+    API --> Ingest
+    API --> Q
     Ingest --> Store["store_chunks"]
     Store --> Embed["MiniLM chunk embeddings"]
     Embed --> DB[("PostgreSQL 17 + pgvector")]
@@ -27,50 +29,82 @@ flowchart TD
     Hits -->|Yes| Results["Ranked chunks with line ranges"]
     Results --> Local["Local search results"]
     Results --> Prompt["Question and labeled excerpts"]
-    Prompt --> Router["OpenRouter"]
-    Router --> Check["Check reply and citation labels"]
+    Prompt --> Gemini["Google Gemini"]
+    Gemini --> Check["Check reply and citation labels"]
     Check --> Answer["Cited answer, abstention or validation error"]
 ```
 
-[Quick start](#quick-start) | [Build an index](#build-an-index) | [Search](#search-an-indexed-repository) | [Ask a question](#answer-a-question-with-openrouter) | [Tests](#running-focused-tests) | [Roadmap](#roadmap)
+[Quick start](#quick-start) | [Build an index](#build-an-index) | [Search](#search-an-indexed-repository) | [Ask a question](#answer-a-question-with-gemini) | [Tests](#running-focused-tests) | [Roadmap](#roadmap)
 
 ## Quick start
 
-You need **Python 3.11+** and **Git** on your PATH. The ingestion CLI uses the Python standard library. The tests also use Pydantic v2 and pytest. The default offline tests and ingestion CLI need no database, model download, or API key.
+Use Python 3.11+, Git, Docker Desktop and Node.js 22.14+ with npm. These commands use PowerShell. Start in a new checkout.
 
-```sh
+```powershell
 git clone https://github.com/AamirrH/Verbatim.git
 cd Verbatim
 python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install "fastapi[standard]" "pydantic>=2,<3" "python-dotenv>=1,<2" pytest
+python -m pip install sentence-transformers "psycopg[binary]" pgvector numpy openai
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Activate the environment in your shell.
+### Terminal 1 — FastAPI
 
-| Shell | Command |
+Edit the private `.env` in the repository root. Set `POSTGRES_PASSWORD` and `DATABASE_URL` to match your local database. Set `GEMINI_API_KEY` for live answers. Optionally set `GEMINI_MODEL` to a Gemini model ID. Old provider settings are ignored. `CORS_ORIGINS` accepts comma-separated origins and defaults to `http://localhost:5173`. Wildcards are ignored. Restart the server after changing settings.
+
+```powershell
+docker volume create pgdata
+docker compose up -d db
+docker compose exec db pg_isready -U postgres -d vectordb
+fastapi dev main.py
+```
+
+The Compose volume is external. On a machine with native PostgreSQL, use a free host port for Docker and match it in `DATABASE_URL`. A fresh volume runs the schema automatically. See [database setup](#build-an-index) for details.
+
+### Terminal 2 — Next.js
+
+Start another PowerShell terminal at the repository root.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+cd web
+npm install
+$env:VITE_API_URL = 'http://127.0.0.1:8000'
+$env:VITE_USE_MOCK = 'false'
+npm run dev
+```
+
+Open [localhost:5173](http://localhost:5173). Try `https://github.com/octocat/Hello-World` and ask what greeting appears in the README. Select a citation to inspect its code. Live questions send excerpts to Google Gemini and may use credits. Only submit trusted public repositories.
+
+**Frontend without a backend.** In `web/`, run `npm install`, set `$env:VITE_USE_MOCK = 'true'` and run `npm run dev`. Both routes use sample data. See [Frontend.md](web/Frontend.md) for SSR, API calls and state, and [DESIGN_TOKENS.md](web/DESIGN_TOKENS.md) for the Stitch inventory.
+
+### API
+
+Interactive documentation is at [localhost:8000/docs](http://127.0.0.1:8000/docs). Use the same normalized repository URL in both requests.
+
+| Route | Behavior |
 | --- | --- |
-| Windows PowerShell | `.\.venv\Scripts\Activate.ps1` |
-| Windows Command Prompt | `.venv\Scripts\activate.bat` |
-| macOS or Linux | `source .venv/bin/activate` |
+| `GET /health` | Returns `{"status":"ok"}` without checking external services |
+| `POST /repos` | Send `repo_url` and optional `reindex`. Returns 201 after indexing or 200 with the existing chunk count. Clone errors, empty repositories and exceeded limits return 400. |
+| `POST /ask` | Send `repo_url`, `question` (3–500 characters) and optional `k` (1–20, default 5). Returns `answer`, `sources`, `citations` and `not_found`. Empty retrieval returns 404. |
 
-```sh
-python -m pip install "pydantic>=2,<3" pytest "python-dotenv>=1,<2"
+Invalid input returns 422. Only HTTPS GitHub owner/repository URLs are accepted. A trailing slash and `.git` are removed. New indexes use a fresh shallow checkout with a 120-second clone timeout, up to 3,000 eligible files and 12,000 chunks. These are synchronous requests. Keep the service local because it has no authentication, tenant isolation or spending controls.
+
+### Tests in PowerShell
+
+```powershell
+# From the root with the virtual environment active
 python -m pytest tests -q
-python -m ingestion.ingest
+# Optional full suite with disposable Docker storage and mocked models
+$env:ASKREPO_TEST_POSTGRES = '1'
+python -m pytest tests -q
+Remove-Item Env:ASKREPO_TEST_POSTGRES
+cd web
+npm test
+npm run build
 ```
-
-At the prompt, paste a public repository URL. For a small first run, try the project itself.
-
-```text
-Enter repository URL : https://github.com/AamirrH/Verbatim
-```
-
-Run commands from the project root. The script clones into `repos/Verbatim/` relative to the working directory. Read the report in three parts.
-
-- **INDEXED** lists files that passed the filter. Here, indexing means selecting files for chunking. No database rows are written.
-- **SKIPPED** lists rejected files with reasons. Files under pruned directories never appear in either list.
-- **TOTAL CHUNKS** counts nonblank chunks across all selected files. The script then prints the first chunk as a Python dictionary.
-
-> Use a trusted repository without sensitive files. The current filter does not exclude every kind of credential file, and sample text is printed to the terminal. The checkout stays on disk under the Git-ignored `repos/` directory.
 
 ## How ingestion works
 
@@ -87,11 +121,10 @@ flowchart TD
     Filter -->|Accept| Chunk["chunk_files"]
     Chunk --> Window["Read overlapping line ranges"]
     Window --> Keep["Keep nonblank chunks with source locations"]
-    Keep --> Report["Print counts and a sample"]
-    Skip --> Report
+    Keep --> Store["Embed and store chunks"]
 ```
 
-All four functions live in [ingest.py](ingestion/ingest.py). The pipeline uses plain Python so each stage can be inspected and tested independently.
+The ingestion functions live in [ingest.py](ingestion/ingest.py). The pipeline uses plain Python so each stage can be inspected and tested independently.
 
 ### 1. Clone and walk
 
@@ -110,7 +143,7 @@ The walker returns separate lists of accepted and rejected files. Each entry con
 | Excluded final extension, case-insensitive | `logo.PNG`, `archive.zip`, `font.woff2` | `extension-file` |
 | Zero bytes | Empty `app.py` | `empty` |
 | More than 200,000 bytes | A 200,001-byte file | `too large (200001 bytes)` |
-| Null byte in the first 1,024 bytes | A PNG renamed to `notes.txt` | `binary content` |
+| Null byte anywhere in an eligible file | A PNG renamed to `notes.txt` | `binary content` |
 | All checks pass | `README.md`, `LICENSE`, `src/app.py` | `ok` |
 
 The size limit is inclusive. The null-byte check is a heuristic and can miss binary content beyond the sampled prefix. A whitespace-only file can pass this filter and still produce zero chunks.
@@ -162,8 +195,8 @@ Create a private `.env` at the project root using [.env.example](.env.example) a
 | --- | --- | --- |
 | `POSTGRES_PASSWORD` | Docker Compose | Local PostgreSQL password |
 | `DATABASE_URL` | Storage and retrieval | `postgresql://postgres:<encoded-password>@localhost:5432/vectordb` |
-| `OPENROUTER_API_KEY` | Answer generation | Private key, needed only for a live model request |
-| `OPENROUTER_MODEL` | Answer generation | Optional model ID, defaults to `openai/gpt-4.1-nano` |
+| `GEMINI_API_KEY` | Answer generation | Private key, needed only for a live model request |
+| `GEMINI_MODEL` | Answer generation | Optional model ID, defaults to `gemini-3.1-flash-lite` |
 
 Use the same password in both database settings. URL-encode special characters in the connection URL. The [Compose service](docker-compose.yml) expects an external volume named `pgdata`. For a fresh setup, start Docker and run the following commands.
 
@@ -175,9 +208,27 @@ docker compose exec db pg_isready -U postgres -d vectordb
 
 Wait for PostgreSQL to accept connections. The container runs [storage/schema.sql](storage/schema.sql) only when it initializes an empty volume. An existing volume keeps its data, schema and password. Use a dedicated development volume.
 
-### 2. Save a checkout to pgvector
+### 2. Run the full pipeline
 
-Run the following in a Python session from the project root. It reuses the checkout from the quick start or clones it if missing. Review the checkout for sensitive files before storing or sharing any excerpts.
+From the project root, try local search first. This downloads MiniLM on first use and prints the top two excerpts. It needs no Gemini key.
+
+```sh
+python main.py https://github.com/AamirrH/Verbatim "Where are binary files filtered?" --search-only -k 2
+```
+
+For a cited answer, install the OpenAI client with `python -m pip install openai` and set `GEMINI_API_KEY` in your private `.env`. **Answer mode sends the question and selected code excerpts to Gemini and may use paid credits.** Only index repositories you trust and are authorized to share.
+
+```sh
+python main.py https://github.com/AamirrH/Verbatim "How does chunk overlap work?" --reuse-index
+```
+
+Run `python main.py` to enter the URL and question interactively. Add `--search-only` for interactive local search. Use `-k` to set the number of sources (default 5).
+
+By default, each run creates a fresh temporary checkout and **replaces the stored chunks for that URL**. An empty checkout leaves the old index intact. Use `--reuse-index` for follow-up questions without cloning or embedding the files again. The CLI removes a trailing slash and `.git` from the URL before indexing or searching. Run `python main.py --help` for all options.
+
+### Optional manual indexing
+
+Run the following in a Python session from the project root. This low-level example reuses a local checkout or clones it if missing. Review the checkout for sensitive files before storing or sharing any excerpts.
 
 **Re-indexing replaces every stored chunk for the exact URL in one transaction.** An empty list would clear an existing index, so this example stops if it finds no usable content.
 
@@ -204,7 +255,7 @@ print(f"Stored {store_chunks(url, chunks)} chunks.")
 
 ## Search an indexed repository
 
-Use the same `DATABASE_URL` and exact repository URL you used with `store_chunks`. Running ingestion alone does not populate the database.
+Use the same `DATABASE_URL` and exact repository URL you used with `store_chunks`. Running the ingestion CLI also populates the database.
 
 ```sh
 python -m retrieval.vector_search https://github.com/AamirrH/Verbatim "Where are binary files filtered?"
@@ -220,11 +271,11 @@ for hit in hits:
     print(f"{hit.file_path}:{hit.start_line}-{hit.end_line}", hit.text)
 ```
 
-## Answer a question with OpenRouter
+## Answer a question with Gemini
 
-After indexing, set `OPENROUTER_API_KEY` in your private `.env` and install the client with `python -m pip install openai`. Verbatim uses the OpenAI Python client to send Chat Completions requests to [OpenRouter](https://openrouter.ai/docs/quickstart).
+After indexing, set `GEMINI_API_KEY` in your private `.env` and install the client with `python -m pip install openai`. Verbatim uses the OpenAI Python client to send Chat Completions requests to [Google's Gemini endpoint](https://ai.google.dev/gemini-api/docs/openai). Only Google receives the request. No OpenAI account is required.
 
-**Live requests send your question and retrieved source excerpts to OpenRouter and may spend credits.** Only use code you are authorized to share.
+**Live requests send your question and retrieved source excerpts to Gemini and may spend credits.** Only use code you are authorized to share.
 
 ```sh
 python -m generation.answer https://github.com/AamirrH/Verbatim "Where are binary files filtered?"
@@ -242,7 +293,6 @@ The [prompt builder](generation/prompt.py) labels the retrieved excerpts in rank
 
 | Planned work | Goal |
 | --- | --- |
-| FastAPI | Expose `POST /repos` for indexing and `POST /ask` for questions |
 | Retrieval evaluation | Use a golden set of questions and expected locations to measure recall@k and mean reciprocal rank |
 | Hybrid search | Combine PostgreSQL full-text search and vector rankings with reciprocal rank fusion, then rerank with a cross-encoder |
 | Code-aware chunking | Respect function boundaries and MiniLM's 256-token limit. Dense 50-line windows can be truncated during embedding today |
@@ -255,13 +305,16 @@ Today, the URL selects a repository. It does not enforce access control between 
 
 ```text
 Verbatim/
+|-- web/                          Next.js App Router frontend
+|-- citations.py                  Exact source and line-range verification
+|-- main.py                       FastAPI app and command-line pipeline
 |-- core/config.py                Project configuration and environment overrides
 |-- ingestion/ingest.py           CLI, repository processing and chunking
 |-- embeddings/encoder.py         Shared MiniLM encoder
 |-- storage/
 |   |-- store.py                  Transactional replacement of repository chunks
 |   +-- schema.sql                PostgreSQL tables and pgvector extension
-|-- generation/                   Prompt, OpenRouter answer CLI and citation checks
+|-- generation/                   Prompt, Gemini answer CLI and citation checks
 |-- retrieval/vector_search.py    Repository-scoped search and citation CLI
 |-- models/chunk.py               Chunk and RetrievedChunk schemas
 |-- examples/file_handling.py     Standalone file-handling exercise
@@ -280,7 +333,7 @@ Verbatim/
 
 ## Running focused tests
 
-The tests use temporary files and mock Git cloning. Answer tests mock the OpenAI client and embedding model, including in the Docker suite. The default suite runs offline and skips Docker tests.
+The tests use temporary files and mock Git cloning. Answer tests mock the client or inject an offline HTTP transport. Embeddings are mocked, including in the Docker suite. The default suite runs offline and skips Docker tests.
 
 ```sh
 python -m pytest tests -v
@@ -300,9 +353,7 @@ python -m pytest tests -q
 
 On macOS or Linux, run `ASKREPO_TEST_POSTGRES=1 python -m pytest tests -q`.
 
-## Known CLI limitations
+## Known limitations
 
 - **Repository identity.** The full URL is the database key. After a rename, index the new URL before querying it. An index stored under a previous URL remains separate.
-- **Empty results.** If all files are filtered or all windows are blank, the CLI prints `TOTAL CHUNKS: 0` and then raises `IndexError` while printing the first sample. The chunker itself returns an empty list.
-- **Checkout reuse.** The destination uses the last URL component. Two repositories with the same name can share a destination, and a repeated run can read an older checkout. Check the local folder before relying on the output.
 - **Memory use.** The CLI collects all chunks in memory before printing the summary. Start with a small repository.

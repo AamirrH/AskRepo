@@ -1,7 +1,10 @@
-import subprocess, tempfile
 import os
-import sys
 from pathlib import Path ##  convert the file path from a string to a Path object
+
+if __package__:
+    from .checkout import checkout_directory, run_clone
+else:
+    from checkout import checkout_directory, run_clone
 
 
 ## clone-url starts a subprocess that performs the actual git clone function to a specified repository link
@@ -12,11 +15,8 @@ def clone_url(url : str, dest : str) -> Path :
     destination_path = Path(dest)
     if destination_path.exists():
         return destination_path
-    # run an actual git command from the shell using a subprocess.
-    # The subprocess clones a repository from github to the destination path specified 
-    # using the following command : git clone --depth 1 repo-url target-destination
-    subprocess.run(["git","clone","--depth","1",url,str(destination_path)],
-                   check=True)
+    # Enable Git for Windows long paths for this shallow clone only.
+    run_clone(["git", "-c", "core.longpaths=true", "clone", "--depth", "1", url, str(destination_path)], timeout=120)
     return destination_path
 
 
@@ -53,7 +53,7 @@ def should_index(path: Path) -> tuple[bool,str]:
     if size > MAX_BYTES:
         return False, f"too large ({size} bytes)"
     with open(path, "rb") as f:                      # "rb" = read raw bytes, not text
-        if b"\0" in f.read(1024):                    # read first 1KB; a null byte almost never appears in text files
+        if b"\0" in f.read(MAX_BYTES):               # PostgreSQL rejects NUL anywhere in the file
             return False, "binary content"           # catches binaries with no obvious extension
     return True, "ok"                                # passed every check, so index it
 
@@ -104,26 +104,42 @@ def chunk_files(path: Path, rel: Path, size: int = 50, overlap: int = 10) -> lis
 
     return chunks
 
-if __name__ == "__main__":                           # runs only when you do `python ingest.py ...`, not on import
-    url = input("Enter repository URL : ")                               # first argument after the script name = the repo URL
-    root = clone_url(url, "repos/" + url.rstrip("/").split("/")[-1])   # folder name = last part of the URL
-    indexed, skipped = walk_repo(root)
 
-    print(f"\nINDEXED ({len(indexed)})")
-    for rel, _ in indexed:
-        print("  ", rel)
-    print(f"\nSKIPPED ({len(skipped)})")
-    for rel, reason in skipped:
-        print("  ", rel, "->", reason)
-
-    all_chunks = []
-    for rel, _ in indexed:                                   # indexed holds (relative_path, reason) tuples
-        all_chunks.extend(chunk_files(root / rel, rel))      # root / rel rebuilds the full path for opening
-
-    print(f"\nTOTAL CHUNKS: {len(all_chunks)}")
-    print(all_chunks[0])                                     # one sample chunk
+MAX_FILES = 3000
+MAX_CHUNKS = 12000
 
 
+class IndexLimitError(ValueError):
+    """The repository exceeds the synchronous indexing budget."""
 
 
-    
+def index_repo(url: str) -> int:
+    # Keep cloned Python files outside the project watched by fastapi dev.
+    with checkout_directory() as work:
+        root = clone_url(url, str(Path(work) / "checkout"))
+        indexed, _ = walk_repo(root)
+        chunks = []
+        count = 0
+        for rel, _ in indexed:
+            path = root / rel
+            if path.is_symlink() or path.name.startswith(".env"):
+                continue
+            count += 1
+            if count > MAX_FILES:
+                raise IndexLimitError(f"Repository exceeds the limit of {MAX_FILES} files.")
+            chunks.extend(chunk_files(path, rel))
+            if len(chunks) > MAX_CHUNKS:
+                raise IndexLimitError(f"Repository exceeds the limit of {MAX_CHUNKS} chunks.")
+
+    # Empty replacements would erase the previous index.
+    if not chunks:
+        return 0
+
+    from storage.store import store_chunks
+
+    return store_chunks(url, chunks)
+
+
+if __name__ == "__main__":
+    url = input("Enter repository URL : ").strip().rstrip("/").removesuffix(".git")
+    print(f"Stored {index_repo(url)} chunks.")
