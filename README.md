@@ -1,6 +1,6 @@
 # Verbatim
 
-**Ask questions about a GitHub repository and check the answer against the source.** Verbatim retrieves relevant code, sends the excerpts to a language model through OpenRouter, and checks the citation labels in the reply.
+**Ask questions about a GitHub repository and check the answer against the source.** Verbatim retrieves relevant code, sends the excerpts to a language model directly through Google Gemini, and checks the citation labels in the reply.
 
 > **Question**  Where does Verbatim detect binary files disguised as text?
 >
@@ -29,12 +29,12 @@ flowchart TD
     Hits -->|Yes| Results["Ranked chunks with line ranges"]
     Results --> Local["Local search results"]
     Results --> Prompt["Question and labeled excerpts"]
-    Prompt --> Router["OpenRouter"]
-    Router --> Check["Check reply and citation labels"]
+    Prompt --> Gemini["Google Gemini"]
+    Gemini --> Check["Check reply and citation labels"]
     Check --> Answer["Cited answer, abstention or validation error"]
 ```
 
-[Quick start](#quick-start) | [Build an index](#build-an-index) | [Search](#search-an-indexed-repository) | [Ask a question](#answer-a-question-with-openrouter) | [Tests](#running-focused-tests) | [Roadmap](#roadmap)
+[Quick start](#quick-start) | [Build an index](#build-an-index) | [Search](#search-an-indexed-repository) | [Ask a question](#answer-a-question-with-gemini) | [Tests](#running-focused-tests) | [Roadmap](#roadmap)
 
 ## Quick start
 
@@ -52,7 +52,7 @@ if (!(Test-Path .env)) { Copy-Item .env.example .env }
 
 ### Terminal 1 — FastAPI
 
-Edit the private `.env` in the repository root. Set `POSTGRES_PASSWORD` and `DATABASE_URL` to match your local database. Use `LLM_PROVIDER=openrouter` with `OPENROUTER_API_KEY` (default model `openai/gpt-4.1-nano`), or `LLM_PROVIDER=openai` with `OPENAI_API_KEY` for direct GPT-4.1 nano. `CORS_ORIGINS` accepts comma-separated origins and defaults to `http://localhost:5173`. Wildcards are ignored. Restart the server after changing settings.
+Edit the private `.env` in the repository root. Set `POSTGRES_PASSWORD` and `DATABASE_URL` to match your local database. Set `GEMINI_API_KEY` for live answers. Optionally set `GEMINI_MODEL` to a Gemini model ID. Old provider settings are ignored. `CORS_ORIGINS` accepts comma-separated origins and defaults to `http://localhost:5173`. Wildcards are ignored. Restart the server after changing settings.
 
 ```powershell
 docker volume create pgdata
@@ -76,7 +76,7 @@ $env:VITE_USE_MOCK = 'false'
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173). Try `https://github.com/octocat/Hello-World` and ask what greeting appears in the README. Select a citation to inspect its code. Live questions send excerpts to the configured provider and may use credits. Only submit trusted public repositories.
+Open [localhost:5173](http://localhost:5173). Try `https://github.com/octocat/Hello-World` and ask what greeting appears in the README. Select a citation to inspect its code. Live questions send excerpts to Google Gemini and may use credits. Only submit trusted public repositories.
 
 **Frontend without a backend.** In `web/`, run `npm install`, set `$env:VITE_USE_MOCK = 'true'` and run `npm run dev`. Both routes use sample data. See [Frontend.md](web/Frontend.md) for SSR, API calls and state, and [DESIGN_TOKENS.md](web/DESIGN_TOKENS.md) for the Stitch inventory.
 
@@ -195,8 +195,8 @@ Create a private `.env` at the project root using [.env.example](.env.example) a
 | --- | --- | --- |
 | `POSTGRES_PASSWORD` | Docker Compose | Local PostgreSQL password |
 | `DATABASE_URL` | Storage and retrieval | `postgresql://postgres:<encoded-password>@localhost:5432/vectordb` |
-| `OPENROUTER_API_KEY` | Answer generation | Private key, needed only for a live model request |
-| `OPENROUTER_MODEL` | Answer generation | Optional model ID, defaults to `openai/gpt-4.1-nano` |
+| `GEMINI_API_KEY` | Answer generation | Private key, needed only for a live model request |
+| `GEMINI_MODEL` | Answer generation | Optional model ID, defaults to `gemini-3.1-flash-lite` |
 
 Use the same password in both database settings. URL-encode special characters in the connection URL. The [Compose service](docker-compose.yml) expects an external volume named `pgdata`. For a fresh setup, start Docker and run the following commands.
 
@@ -210,13 +210,13 @@ Wait for PostgreSQL to accept connections. The container runs [storage/schema.sq
 
 ### 2. Run the full pipeline
 
-From the project root, try local search first. This downloads MiniLM on first use and prints the top two excerpts. It needs no OpenRouter key.
+From the project root, try local search first. This downloads MiniLM on first use and prints the top two excerpts. It needs no Gemini key.
 
 ```sh
 python main.py https://github.com/AamirrH/Verbatim "Where are binary files filtered?" --search-only -k 2
 ```
 
-For a cited answer, install the OpenAI client with `python -m pip install openai` and set `OPENROUTER_API_KEY` in your private `.env`. **Answer mode sends the question and selected code excerpts to OpenRouter and may use paid credits.** Only index repositories you trust and are authorized to share.
+For a cited answer, install the OpenAI client with `python -m pip install openai` and set `GEMINI_API_KEY` in your private `.env`. **Answer mode sends the question and selected code excerpts to Gemini and may use paid credits.** Only index repositories you trust and are authorized to share.
 
 ```sh
 python main.py https://github.com/AamirrH/Verbatim "How does chunk overlap work?" --reuse-index
@@ -271,11 +271,11 @@ for hit in hits:
     print(f"{hit.file_path}:{hit.start_line}-{hit.end_line}", hit.text)
 ```
 
-## Answer a question with OpenRouter
+## Answer a question with Gemini
 
-After indexing, set `OPENROUTER_API_KEY` in your private `.env` and install the client with `python -m pip install openai`. Verbatim uses the OpenAI Python client to send Chat Completions requests to [OpenRouter](https://openrouter.ai/docs/quickstart).
+After indexing, set `GEMINI_API_KEY` in your private `.env` and install the client with `python -m pip install openai`. Verbatim uses the OpenAI Python client to send Chat Completions requests to [Google's Gemini endpoint](https://ai.google.dev/gemini-api/docs/openai). Only Google receives the request. No OpenAI account is required.
 
-**Live requests send your question and retrieved source excerpts to OpenRouter and may spend credits.** Only use code you are authorized to share.
+**Live requests send your question and retrieved source excerpts to Gemini and may spend credits.** Only use code you are authorized to share.
 
 ```sh
 python -m generation.answer https://github.com/AamirrH/Verbatim "Where are binary files filtered?"
@@ -314,7 +314,7 @@ Verbatim/
 |-- storage/
 |   |-- store.py                  Transactional replacement of repository chunks
 |   +-- schema.sql                PostgreSQL tables and pgvector extension
-|-- generation/                   Prompt, OpenRouter answer CLI and citation checks
+|-- generation/                   Prompt, Gemini answer CLI and citation checks
 |-- retrieval/vector_search.py    Repository-scoped search and citation CLI
 |-- models/chunk.py               Chunk and RetrievedChunk schemas
 |-- examples/file_handling.py     Standalone file-handling exercise
@@ -333,7 +333,7 @@ Verbatim/
 
 ## Running focused tests
 
-The tests use temporary files and mock Git cloning. Answer tests mock the OpenAI client and embedding model, including in the Docker suite. The default suite runs offline and skips Docker tests.
+The tests use temporary files and mock Git cloning. Answer tests mock the client or inject an offline HTTP transport. Embeddings are mocked, including in the Docker suite. The default suite runs offline and skips Docker tests.
 
 ```sh
 python -m pytest tests -v
